@@ -29,12 +29,20 @@ private struct GeneralSettings: View {
 
     var body: some View {
         Form {
-            Toggle("Open TuneBar at login", isOn: Binding(
-                get: { state.launchesAtLogin },
-                set: { state.setLaunchesAtLogin($0) }
-            ))
+            Section {
+                Toggle("Open TuneBar at login", isOn: Binding(
+                    get: { state.launchesAtLogin },
+                    set: { state.setLaunchesAtLogin($0) }
+                ))
+            } footer: {
+                if let error = state.launchAtLoginError {
+                    Text("Couldn’t change this setting. \(error)").foregroundStyle(.secondary)
+                }
+            }
         }
         .formStyle(.grouped)
+        // The user can also change this in System Settings.
+        .onAppear { state.refreshLaunchesAtLogin() }
     }
 }
 
