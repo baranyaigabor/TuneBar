@@ -15,6 +15,8 @@ private final class FakeHardware: ProcessHardware {
     func defaultOutputUID() -> String? { defaultOutput }
     func startObserving(_ handler: @escaping (ProcessHardwareEvent) -> Void) { self.handler = handler }
     func stopObserving() { handler = nil }
+    var watched: [String: [AudioWatch]] = [:]
+    func watch(_ watches: [AudioWatch], for bundleID: String) { watched[bundleID] = watches.isEmpty ? nil : watches }
     func send(_ event: ProcessHardwareEvent = .changed) { handler?(event) }
 
     func add(_ objectID: AudioObjectID, _ bundleID: String, isPlaying: Bool = true, isRegularApp: Bool = true) {
@@ -25,17 +27,23 @@ private final class FakeHardware: ProcessHardware {
 
 @MainActor
 private final class FakeAuthorization: CaptureAuthorizing {
-    var status: CapturePermission
+    var status: CapturePermission {
+        checks += 1
+        return answer
+    }
+    private var answer: CapturePermission
+    var checks = 0
     var requests = 0
     private var completion: (@MainActor () -> Void)?
 
-    init(_ status: CapturePermission) { self.status = status }
+    init(_ status: CapturePermission) { answer = status }
+    func change(to status: CapturePermission) { answer = status }
     func request(_ completion: @escaping @MainActor () -> Void) {
         requests += 1
         self.completion = completion
     }
     func answer(_ status: CapturePermission) {
-        self.status = status
+        answer = status
         completion?()
     }
 }
@@ -54,11 +62,14 @@ private final class FakeFactory: TapFactory {
         var opened = 0
         var failingOpens = 0
         var rejectsProcessChanges = false
+        var openTime: Duration = .zero
     }
     let state = Mutex(State())
 
     func open(_ spec: TapSpec, control: DSPControl, isActive: Bool) throws -> any TapSession {
-        try state.withLock { state in
+        let openTime = state.withLock { $0.openTime }
+        if openTime > .zero { usleep(UInt32(openTime / .microseconds(1))) }
+        return try state.withLock { state in
             guard state.failingOpens == 0 else {
                 state.failingOpens -= 1
                 state.events.append(.failedOpen)
@@ -73,6 +84,7 @@ private final class FakeFactory: TapFactory {
     private final class Session: TapSession {
         let number: Int
         let factory: FakeFactory
+        let watches = [AudioWatch(object: 1, property: AudioProperty(kAudioDevicePropertyIOStoppedAbnormally))]
         init(number: Int, factory: FakeFactory) { (self.number, self.factory) = (number, factory) }
 
         func setProcesses(_ processes: [AudioObjectID]) throws {
@@ -92,10 +104,12 @@ private final class FakeFactory: TapFactory {
     private let authorization = FakeAuthorization(.granted)
     private let factory = FakeFactory()
 
-    private func makeManager(idleGrace: Duration = .seconds(60), authorization: FakeAuthorization? = nil) -> ProcessTapManager {
+    private func makeManager(
+        idleGrace: Duration = .seconds(60), removalDelay: Duration = .zero, authorization: FakeAuthorization? = nil
+    ) -> ProcessTapManager {
         let manager = ProcessTapManager(
             hardware: hardware, authorization: authorization ?? self.authorization, factory: factory,
-            idleGrace: idleGrace, retryDelay: .milliseconds(5)
+            idleGrace: idleGrace, retryDelay: .milliseconds(5), removalDelay: removalDelay
         )
         manager.start()
         return manager
@@ -200,8 +214,8 @@ private final class FakeFactory: TapFactory {
         // Without waiting: work still in flight must be cleaned up too.
         manager.stop()
         let first = await events(manager)
-        #expect(first.filter { if case .open = $0 { true } else { false } }.count == 2)
-        #expect(first.filter { if case .close = $0 { true } else { false } }.count == 2)
+        let opened = first.filter { if case .open = $0 { true } else { false } }.count
+        #expect(first.filter { if case .close = $0 { true } else { false } }.count == opened)
         manager.start()
         #expect(await events(manager).count == 2)
     }
@@ -297,7 +311,7 @@ private final class FakeFactory: TapFactory {
         #expect(manager.failures.isEmpty)
     }
 
-    @Test func aFailedRebuildReleasesTheOldTap() async {
+    @Test func aFailedRebuildKeepsTheOldTapUntilARetryWorks() async {
         hardware.add(1, "music")
         let manager = makeManager()
         manager.apply(half, to: "music")
@@ -306,7 +320,102 @@ private final class FakeFactory: TapFactory {
         hardware.defaultOutput = "usb"
         hardware.send()
         await wait { factory.state.withLock { $0.events.count } == 3 }
-        #expect(await events(manager) == [.failedOpen, .close(1), .open(2, [1], "usb", isActive: true)])
+        #expect(await events(manager) == [.failedOpen, .open(2, [1], "usb", isActive: true), .close(1)])
+    }
+
+    /// The output is gone and nothing else can be opened.
+    private func loseTheOutput(_ settings: AppAudioSettings) async -> ProcessTapManager {
+        hardware.add(1, "music")
+        let manager = makeManager()
+        manager.apply(settings, to: "music")
+        _ = await events(manager)
+        factory.state.withLock { $0.failingOpens = 3 }
+        hardware.outputs = ["usb"]
+        hardware.defaultOutput = "usb"
+        hardware.send()
+        await wait { factory.state.withLock { $0.events.filter { $0 == .failedOpen }.count } == 3 }
+        try? await Task.sleep(for: .milliseconds(20))
+        return manager
+    }
+
+    @Test func aDeadTapIsReleasedOnceEveryAttemptFailed() async {
+        let manager = await loseTheOutput(half)
+        #expect(await events(manager) == [.failedOpen, .failedOpen, .failedOpen, .close(1)])
+        #expect(manager.failures["music"] != nil)
+        manager.apply(AppAudioSettings(volume: 0.6), to: "music")
+        #expect(await events(manager) == [])
+    }
+
+    @Test func aMutedAppNeverBecomesAudibleByFailure() async {
+        let manager = await loseTheOutput(AppAudioSettings(isMuted: true))
+        #expect(await events(manager) == [.failedOpen, .failedOpen, .failedOpen])
+        // Unmuting is a request to hear it again.
+        manager.apply(half, to: "music")
+        #expect(await events(manager) == [.close(1)])
+    }
+
+    @Test func aBrokenTapIsReplacedOnce() async {
+        hardware.add(1, "music")
+        let manager = makeManager()
+        manager.apply(half, to: "music")
+        _ = await events(manager)
+        #expect(hardware.watched["music"]?.count == 1)
+        for _ in 0..<5 { hardware.send(.tapBroken("music")) }
+        await wait { factory.state.withLock { $0.events.count } == 2 }
+        try? await Task.sleep(for: .milliseconds(80))
+        #expect(await events(manager) == [.open(2, [1], "speakers", isActive: true), .close(1)])
+        manager.apply(.neutral, to: "music")
+        _ = await events(manager)
+        #expect(hardware.watched.isEmpty)
+    }
+
+    @Test func draggingAcrossNeutralKeepsTheTap() async {
+        hardware.add(1, "music")
+        let manager = makeManager(removalDelay: .milliseconds(60))
+        manager.apply(half, to: "music")
+        _ = await events(manager)
+        manager.apply(.neutral, to: "music")
+        manager.apply(AppAudioSettings(volume: 1.1), to: "music")
+        try? await Task.sleep(for: .milliseconds(90))
+        #expect(await events(manager) == [])
+        manager.apply(.neutral, to: "music")
+        #expect(await events(manager) == [])
+        await wait { factory.state.withLock { !$0.events.isEmpty } }
+        #expect(await events(manager) == [.close(1)])
+    }
+
+    @Test func draggingASliderDoesNotAskForThePermissionEachTime() async {
+        hardware.add(1, "music")
+        let denied = FakeAuthorization(.denied)
+        for authorization in [authorization, denied] {
+            let manager = makeManager(authorization: authorization)
+            manager.apply(half, to: "music")
+            _ = await events(manager)
+            for step in 0..<100 { manager.apply(AppAudioSettings(volume: Float(step) / 200), to: "music") }
+            #expect(authorization.checks <= 2)
+            manager.stop()
+        }
+    }
+
+    @Test func permissionGrantedInSystemSettingsIsNoticed() async {
+        hardware.add(1, "music")
+        let authorization = FakeAuthorization(.denied)
+        let manager = makeManager(authorization: authorization)
+        manager.apply(half, to: "music")
+        _ = await events(manager)
+        authorization.change(to: .granted)
+        manager.refreshPermission()
+        #expect(await events(manager) == [.open(1, [1], "speakers", isActive: true)])
+        #expect(manager.permission == .granted && manager.failures.isEmpty)
+    }
+
+    @Test func stoppingDoesNotWorkThroughTheQueue() async {
+        for index in 1...8 { hardware.add(AudioObjectID(index), "app\(index)") }
+        let manager = makeManager()
+        factory.state.withLock { $0.openTime = .milliseconds(50) }
+        for index in 1...8 { manager.apply(half, to: "app\(index)") }
+        manager.stop()
+        #expect(factory.state.withLock { $0.opened } <= 1)
     }
 
     // MARK: Idle

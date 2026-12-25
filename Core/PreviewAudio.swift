@@ -47,6 +47,7 @@ final class PreviewProcessController: ProcessAudioControlling {
     func start() {}
     func stop() { applied = [:] }
     func apply(_ settings: AppAudioSettings, to bundleID: String) { applied[bundleID] = settings }
+    func refreshPermission() {}
 }
 
 @MainActor @Observable

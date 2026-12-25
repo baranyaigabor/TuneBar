@@ -49,6 +49,8 @@ protocol ProcessAudioControlling: AnyObject {
     /// Neutral settings remove the tap. Settings for an app that is not running apply once it is.
     /// If the target device is missing, audio goes to the default output until it returns.
     func apply(_ settings: AppAudioSettings, to bundleID: String)
+    /// Reads the permission again. macOS does not say when the user changes it in System Settings.
+    func refreshPermission()
 }
 
 @MainActor
