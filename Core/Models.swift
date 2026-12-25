@@ -76,7 +76,8 @@ struct AudioProfile: Identifiable, Codable, Equatable, Sendable {
     var symbolName: String
     var outputUID: String?
     var inputUID: String?
-    var micLock = MicLockConfiguration()
+    /// `nil` leaves Mic Lock as it is.
+    var micLock: MicLockConfiguration?
     /// Keyed by bundle ID.
     var apps: [String: AppAudioSettings] = [:]
 }

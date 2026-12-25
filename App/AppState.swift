@@ -149,7 +149,7 @@ final class AppState {
     var micLock: MicLockConfiguration { deviceController.micLock }
     func setMicLock(_ configuration: MicLockConfiguration) {
         applyMicLock(configuration)
-        clearActiveProfile { $0.micLock != configuration }
+        clearActiveProfile { $0.micLock != nil && $0.micLock != configuration }
     }
 
     private func applyMicLock(_ configuration: MicLockConfiguration) {
@@ -283,7 +283,7 @@ final class AppState {
     func activateProfile(id: UUID) {
         guard let profile = stores.profiles.profile(id: id) else { return }
         // First, so the engine does not hold the old microphone against the profile's input.
-        applyMicLock(profile.micLock)
+        if let micLock = profile.micLock { applyMicLock(micLock) }
         if let uid = profile.outputUID, outputs.contains(where: { $0.uid == uid }) {
             deviceController.selectOutput(uid: uid)
         }

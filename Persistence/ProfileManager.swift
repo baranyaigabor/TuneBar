@@ -28,7 +28,7 @@ final class ProfileManager {
         }
     }
 
-    /// They set no devices or apps, so choosing one before customizing it changes only Mic Lock.
+    /// They store nothing yet, so choosing one before customizing it changes no audio.
     private static var defaults: [AudioProfile] {
         [
             AudioProfile(name: "Work", symbolName: "briefcase.fill"),

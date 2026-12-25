@@ -53,6 +53,16 @@ import Testing
         #expect(launch.state.profiles.last?.outputUID == "airpods")
     }
 
+    @Test func defaultProfileLeavesMicLockAlone() {
+        let state = Launch(directory).state
+        let lock = MicLockConfiguration(isEnabled: true, inputUID: "usb")
+        state.setMicLock(lock)
+        state.activateProfile(id: state.profiles[0].id)
+        #expect(state.micLock == lock)
+        state.setMicLock(MicLockConfiguration())
+        #expect(state.activeProfileID != nil)
+    }
+
     @Test func unknownProfileIsIgnored() {
         let launch = Launch(directory)
         launch.state.activateProfile(id: UUID())
