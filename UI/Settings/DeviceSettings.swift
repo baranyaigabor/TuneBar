@@ -48,7 +48,7 @@ struct DeviceSettings: View {
                 Toggle("Mic Lock", isOn: lockBinding(\.isEnabled))
                 Spacer()
                 Picker("Microphone to keep", selection: lockBinding(\.inputUID)) {
-                    Text("Built-in Microphone").tag(String?.none)
+                    Text("Microphone in Use").tag(String?.none)
                     Divider()
                     ForEach(state.knownDevices.filter(\.hasInput)) { Text($0.name).tag(Optional($0.uid)) }
                     if let uid = state.micLock.inputUID, !state.knownDevices.contains(where: { $0.uid == uid }) {

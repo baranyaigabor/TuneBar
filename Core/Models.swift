@@ -65,7 +65,7 @@ struct DevicePriorities: Codable, Equatable, Sendable {
 
 struct MicLockConfiguration: Codable, Equatable, Sendable {
     var isEnabled = false
-    /// The input to hold. `nil` means the built-in microphone.
+    /// The input to hold. `nil` means the built-in microphone, or another wired one if there is none.
     var inputUID: String?
 }
 
