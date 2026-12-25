@@ -1,0 +1,8 @@
+// Set DEVELOPMENT_TEAM in Config/Local.xcconfig (not committed).
+DEVELOPMENT_TEAM =
+#include? "Local.xcconfig"
+
+// Team-prefixed groups work on macOS without a provisioning profile.
+TUNEBAR_APP_GROUP = $(DEVELOPMENT_TEAM).com.baranyaigabor.tunebar
+MARKETING_VERSION = 1.0.0
+CURRENT_PROJECT_VERSION = 1

@@ -1,0 +1,84 @@
+name: TuneBar
+options:
+  bundleIdPrefix: com.baranyaigabor
+  createIntermediateGroups: true
+  deploymentTarget:
+    macOS: "15.0"
+configFiles:
+  Debug: Config/Base.xcconfig
+  Release: Config/Base.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    CODE_SIGN_STYLE: Automatic
+    CODE_SIGN_IDENTITY: Apple Development
+    ENABLE_HARDENED_RUNTIME: YES
+    GENERATE_INFOPLIST_FILE: NO
+targets:
+  TuneBar:
+    type: application
+    platform: macOS
+    sources: [App, AudioEngine, Core, Persistence, UI, Assets]
+    dependencies:
+      - target: ControlCenterWidget
+    info:
+      path: build/Generated/TuneBar-Info.plist
+      properties:
+        CFBundleDisplayName: TuneBar
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        LSApplicationCategoryType: public.app-category.utilities
+        LSUIElement: true
+        TuneBarAppGroup: $(TUNEBAR_APP_GROUP)
+        NSAudioCaptureUsageDescription: TuneBar captures app audio to adjust its volume and send it to the output you choose. Audio is never recorded.
+        NSMicrophoneUsageDescription: TuneBar uses the microphone to show its input level. Audio is never recorded.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.baranyaigabor.tunebar
+        CODE_SIGN_ENTITLEMENTS: Config/TuneBar.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  ControlCenterWidget:
+    type: app-extension
+    platform: macOS
+    # ControlWidget is only available from macOS 26; the app itself runs on 15.
+    deploymentTarget: "26.0"
+    sources:
+      - ControlCenterWidget
+      - Persistence/SharedGroupStore.swift
+    info:
+      path: build/Generated/ControlCenterWidget-Info.plist
+      properties:
+        CFBundleDisplayName: TuneBar
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        TuneBarAppGroup: $(TUNEBAR_APP_GROUP)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.baranyaigabor.tunebar.controls
+        CODE_SIGN_ENTITLEMENTS: Config/ControlCenterWidget.entitlements
+  TuneBarTests:
+    type: bundle.unit-test
+    platform: macOS
+    # Compiled without a host app so tests never start the real audio engine.
+    sources:
+      - Tests
+      - AudioEngine
+      - Core
+      - Persistence
+      - path: App
+        excludes: [TuneBarApp.swift]
+    info:
+      path: build/Generated/TuneBarTests-Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.baranyaigabor.tunebar.tests
+schemes:
+  TuneBar:
+    build:
+      targets: {TuneBar: all, TuneBarTests: [test]}
+    test:
+      targets: [TuneBarTests]
