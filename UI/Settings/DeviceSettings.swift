@@ -19,7 +19,8 @@ struct DeviceSettings: View {
                 PriorityList(
                     title: "Outputs",
                     devices: DevicePriorities.ordered(state.knownDevices.filter(\.hasOutput), by: state.priorities.outputs),
-                    connected: Set(state.outputs.map(\.uid))
+                    connected: Set(state.outputs.map(\.uid)),
+                    onForget: { state.forgetDevice(uid: $0.uid) }
                 ) { devices in
                     var priorities = state.priorities
                     priorities.outputs = DevicePriorities.saved(visible: devices, previous: priorities.outputs)
@@ -29,7 +30,8 @@ struct DeviceSettings: View {
                     title: "Inputs",
                     devices: DevicePriorities.ordered(state.knownDevices.filter(\.hasInput), by: state.priorities.inputs),
                     connected: Set(state.inputs.map(\.uid)),
-                    isInput: true
+                    isInput: true,
+                    onForget: { state.forgetDevice(uid: $0.uid) }
                 ) { devices in
                     var priorities = state.priorities
                     priorities.inputs = DevicePriorities.saved(visible: devices, previous: priorities.inputs)
@@ -82,6 +84,7 @@ private struct PriorityList: View {
     let devices: [AudioDevice]
     let connected: Set<String>
     var isInput = false
+    let onForget: (AudioDevice) -> Void
     let onReorder: ([AudioDevice]) -> Void
 
     var body: some View {
@@ -131,10 +134,15 @@ private struct PriorityList: View {
         .accessibilityActions {
             if index > 0 { Button("Move Up") { swap(index, index - 1) } }
             if index < devices.count - 1 { Button("Move Down") { swap(index, index + 1) } }
+            if !isConnected { Button("Forget Device") { onForget(device) } }
         }
         .contextMenu {
             Button("Move Up") { swap(index, index - 1) }.disabled(index == 0)
             Button("Move Down") { swap(index, index + 1) }.disabled(index == devices.count - 1)
+            if !isConnected {
+                Divider()
+                Button("Forget Device") { onForget(device) }
+            }
         }
     }
 

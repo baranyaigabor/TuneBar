@@ -19,6 +19,7 @@ final class AppState {
     @ObservationIgnored private var session = 0
     @ObservationIgnored private var commandObserver: SharedSignalObserver?
     @ObservationIgnored private var publishedSnapshot: SharedSnapshot?
+    @ObservationIgnored private var handledCommands: [UUID] = []
     private let logger = Logger(subsystem: "com.baranyaigabor.tunebar", category: "state")
 
     /// The default stores are in memory, so previews and tests cannot reach the user's data.
@@ -65,8 +66,11 @@ final class AppState {
 
     /// Saves everything and gives the audio back to the system. Call before the app quits.
     func stop() {
-        if isRunning { publishSnapshot() }
-        isRunning = false
+        if isRunning {
+            isRunning = false
+            // Tells Control Center that nothing holds these settings any more.
+            publishSnapshot()
+        }
         commandObserver?.cancel()
         commandObserver = nil
         stores.flush()
@@ -129,6 +133,9 @@ final class AppState {
     var inputGain: Float { deviceController.inputGain }
     var isInputMuted: Bool { deviceController.isInputMuted }
     var canSetInputGain: Bool { deviceController.canSetInputGain }
+    /// False for a device with neither a mute nor a volume control.
+    var canMuteOutput: Bool { deviceController.canMuteOutput }
+    var canMuteInput: Bool { deviceController.canMuteInput }
     var inputLevel: InputLevel { inputMeter.level }
 
     func selectOutput(uid: String) {
@@ -177,6 +184,16 @@ final class AppState {
     func setAutoSwitchEnabled(_ enabled: Bool) {
         deviceController.isAutoSwitchEnabled = enabled
         stores.settings.value.isAutoSwitchEnabled = enabled
+    }
+
+    /// Removes a disconnected device from the priority lists. It is new again if it ever comes back.
+    func forgetDevice(uid: String) {
+        guard !deviceController.devices.contains(where: { $0.uid == uid }) else { return }
+        stores.settings.value.knownDevices.removeAll { $0.uid == uid }
+        var updated = priorities
+        updated.outputs.removeAll { $0 == uid }
+        updated.inputs.removeAll { $0 == uid }
+        setPriorities(updated)
     }
 
     /// Remembers connected devices and adds new ones to the end of the priority lists.
@@ -350,10 +367,13 @@ final class AppState {
 
     private var currentSnapshot: SharedSnapshot {
         SharedSnapshot(
+            isRunning: isRunning,
             isMicMuted: isInputMuted,
+            canMuteMic: canMuteInput,
             isMicLockEnabled: micLock.isEnabled,
             profiles: profiles.map { SharedProfile(id: $0.id, name: $0.name, symbolName: $0.symbolName) },
-            activeProfileID: activeProfileID
+            activeProfileID: activeProfileID,
+            handledCommands: handledCommands
         )
     }
 
@@ -372,8 +392,8 @@ final class AppState {
 
     private func runWaitingCommands() {
         guard isRunning, let commands = stores.shared?.drainCommands(), !commands.isEmpty else { return }
-        for command in commands {
-            switch command {
+        for received in commands {
+            switch received.command {
             case .setMicMuted(let isMuted):
                 setInputMuted(isMuted)
             case .setMicLock(let isEnabled):
@@ -384,6 +404,7 @@ final class AppState {
                 activateProfile(id: id)
             }
         }
+        handledCommands = (handledCommands + commands.map(\.id)).suffix(20)
         // A control shows the requested state at once. If nothing changed, it must go back to the real one.
         publishSnapshot(always: true)
     }
