@@ -1,0 +1,92 @@
+import Foundation
+import Testing
+
+@Suite struct SharedGroupStoreTests {
+    private let directory: TemporaryDirectory
+    private let store: SharedGroupStore
+
+    init() throws {
+        directory = try TemporaryDirectory()
+        store = SharedGroupStore(directory: directory.url)
+    }
+
+    @Test func snapshotRoundTrips() throws {
+        let id = UUID()
+        let snapshot = SharedSnapshot(
+            isMicMuted: true,
+            isMicLockEnabled: true,
+            profiles: [SharedProfile(id: id, name: "Work", symbolName: "briefcase.fill")],
+            activeProfileID: id
+        )
+        try store.saveSnapshot(snapshot)
+        #expect(SharedGroupStore(directory: directory.url).loadSnapshot() == snapshot)
+    }
+
+    @Test func missingOrMalformedSnapshotIsEmpty() throws {
+        #expect(store.loadSnapshot() == SharedSnapshot())
+        try store.saveSnapshot(SharedSnapshot(isMicMuted: true))
+        try Data("{".utf8).write(to: directory.url.appending(path: "snapshot.json"))
+        #expect(store.loadSnapshot() == SharedSnapshot())
+    }
+
+    @Test func commandsDrainOldestFirstAndOnlyOnce() throws {
+        let commands: [SharedCommand] = [
+            .setMicMuted(true), .setMicLock(true), .switchProfile(UUID()), .setMicMuted(false), .setMicLock(false)
+        ]
+        for command in commands { try store.send(command) }
+        #expect(store.drainCommands() == commands)
+        #expect(store.drainCommands().isEmpty)
+    }
+
+    @Test func orderFollowsTheSendTimeNotTheFileName() throws {
+        let now = Date()
+        for age in [10, 30, 20] {
+            try store.send(.switchProfile(uuid(age)), at: now.addingTimeInterval(-Double(age)))
+        }
+        #expect(store.drainCommands(now: now) == [30, 20, 10].map { .switchProfile(uuid($0)) })
+    }
+
+    @Test func staleCommandsAreDroppedAndDeleted() throws {
+        let now = Date()
+        let lifetime = SharedGroupStore.commandLifetime
+        try store.send(.setMicMuted(true), at: now.addingTimeInterval(-lifetime - 1))
+        try store.send(.setMicMuted(true), at: now.addingTimeInterval(lifetime + 1))
+        try store.send(.setMicLock(true), at: now.addingTimeInterval(-lifetime + 1))
+        #expect(store.drainCommands(now: now) == [.setMicLock(true)])
+        #expect(directory.files(in: "Commands").isEmpty)
+    }
+
+    @Test func malformedCommandDoesNotBlockTheOthers() throws {
+        try store.send(.setMicLock(true))
+        let commands = directory.url.appending(path: "Commands")
+        try Data("not json".utf8).write(to: commands.appending(path: "bad.json"))
+        #expect(store.drainCommands() == [.setMicLock(true)])
+    }
+
+    @Test func concurrentSendersDoNotLoseCommands() async throws {
+        let store = store
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for _ in 0..<50 { group.addTask { try store.send(.switchProfile(UUID())) } }
+            try await group.waitForAll()
+        }
+        #expect(store.drainCommands().count == 50)
+    }
+
+    @Test func withoutAnAppGroupNothingIsWritten() {
+        // The test bundle has no TuneBarAppGroup key, so the default store has no container.
+        #expect(SharedGroupStore.appGroupDirectory == nil)
+        #expect(SharedGroupStore().loadSnapshot() == SharedSnapshot())
+        #expect(throws: SharedGroupStore.StoreError.self) { try SharedGroupStore().send(.setMicMuted(true)) }
+    }
+
+    @Test func groupIdentifierNeedsATeamPrefix() {
+        #expect(!SharedGroupStore.isUsableGroupIdentifier(nil))
+        #expect(!SharedGroupStore.isUsableGroupIdentifier(""))
+        #expect(!SharedGroupStore.isUsableGroupIdentifier(".com.baranyaigabor.tunebar"))
+        #expect(SharedGroupStore.isUsableGroupIdentifier("TEAM.com.baranyaigabor.tunebar"))
+    }
+
+    private func uuid(_ number: Int) -> UUID {
+        UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", number))!
+    }
+}
