@@ -96,11 +96,18 @@ private struct AppMixerRow: View {
                         height: Metrics.appSlider,
                         isDimmed: settings.isMuted
                     ) { volume in update { $0.volume = volume } }
-                    if let note { noteRow(note) }
+                    if let note {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            noteRow(note)
+                            if state.failure(for: app.id) != nil {
+                                Button("Try Again") { state.retryApp(app.id) }.controlSize(.small)
+                            }
+                        }
+                    }
                 }
             }
             if isExpanded {
-                AppDetailPanel(settings: settings, appName: app.app.name, update: update)
+                AppDetailPanel(app: app, update: update)
                     .padding(.leading, 42)
                     .transition(.opacity)
             }
@@ -112,6 +119,8 @@ private struct AppMixerRow: View {
             }
             Button("Hide", systemImage: "eye.slash") { state.setHidden(true, bundleID: app.id) }
         }
+        .accessibilityAction(named: app.isPinned ? "Unpin" : "Pin") { state.setPinned(!app.isPinned, bundleID: app.id) }
+        .accessibilityAction(named: "Hide") { state.setHidden(true, bundleID: app.id) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(app.app.name)
     }
@@ -210,9 +219,13 @@ private struct NoteLabelStyle: LabelStyle {
 }
 
 private struct AppDetailPanel: View {
-    let settings: AppAudioSettings
-    let appName: String
+    let app: MixerApp
     let update: ((inout AppAudioSettings) -> Void) -> Void
+
+    @Environment(AppState.self) private var state
+
+    private var settings: AppAudioSettings { app.settings }
+    private var appName: String { app.app.name }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -244,6 +257,15 @@ private struct AppDetailPanel: View {
                 .controlSize(.mini)
                 .labelsHidden()
             }
+            HStack(spacing: 8) {
+                Button(app.isPinned ? "Unpin" : "Pin", systemImage: app.isPinned ? "pin.slash" : "pin") {
+                    state.setPinned(!app.isPinned, bundleID: app.id)
+                }
+                .help("Pinned apps stay in the mixer when they are silent")
+                Button("Hide", systemImage: "eye.slash") { state.setHidden(true, bundleID: app.id) }
+                    .help("Show it again in Settings > Apps")
+            }
+            .controlSize(.small)
         }
         .font(.metadata)
     }
