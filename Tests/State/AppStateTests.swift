@@ -2,6 +2,18 @@ import Foundation
 import Testing
 
 @MainActor @Suite struct AppStateTests {
+    @Test func turningTheLockOnHoldsTheMicrophoneInUse() {
+        let state = AppState.preview()
+        state.selectInput(uid: "usb")
+        state.setMicLock(MicLockConfiguration(isEnabled: true))
+        #expect(state.micLock.inputUID == "usb")
+        // Holding the Bluetooth microphone would defeat the purpose.
+        state.setMicLock(MicLockConfiguration())
+        state.selectInput(uid: "airpods")
+        state.setMicLock(MicLockConfiguration(isEnabled: true))
+        #expect(state.micLock.inputUID == nil)
+    }
+
     @Test func choosingAMicrophoneMovesTheLock() {
         let state = AppState.preview()
         state.setMicLock(MicLockConfiguration(isEnabled: true, inputUID: "mic"))

@@ -9,12 +9,14 @@ enum DevicePolicy {
     }
 
     /// The input Mic Lock holds. While the chosen one is disconnected the built-in microphone stands in,
-    /// so a Bluetooth headset cannot take over in the meantime.
+    /// or on a Mac without one another wired input, so a Bluetooth headset cannot take over in the meantime.
     static func lockedInput(_ lock: MicLockConfiguration, among connected: [AudioDevice]) -> String? {
         guard lock.isEnabled else { return nil }
         let inputs = connected.filter(\.hasInput)
         if let wanted = lock.inputUID, inputs.contains(where: { $0.uid == wanted }) { return wanted }
-        return inputs.first { $0.transport == .builtIn }?.uid
+        let standIn = inputs.first { $0.transport == .builtIn }
+            ?? inputs.first { ![.bluetooth, .virtual, .aggregate].contains($0.transport) }
+        return standIn?.uid
     }
 
     /// Volumes for each channel that set the loudest one to `volume` and keep the balance between them.
@@ -25,7 +27,7 @@ enum DevicePolicy {
     }
 }
 
-enum AudioDirection: CaseIterable, Sendable {
+enum AudioDirection: String, CaseIterable, Sendable {
     case output, input
 
     func matches(_ device: AudioDevice) -> Bool { self == .output ? device.hasOutput : device.hasInput }

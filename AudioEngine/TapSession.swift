@@ -6,10 +6,19 @@ struct TapSpec: Equatable, Sendable {
     /// Sorted Core Audio process objects.
     var processes: [AudioObjectID]
     var deviceUID: String
+    /// Raised to replace a session that broke although nothing else about it changed.
+    var revision = 0
+}
+
+/// A property that changes when a session can no longer be trusted.
+struct AudioWatch: Hashable, Sendable {
+    var object: AudioObjectID
+    var property: AudioProperty
 }
 
 /// A running tap. Used only on the `TapWorker` queue.
 protocol TapSession: AnyObject {
+    var watches: [AudioWatch] { get }
     func setProcesses(_ processes: [AudioObjectID]) throws
     /// An inactive session keeps the app captured but lets the output device sleep.
     func setActive(_ isActive: Bool) throws
@@ -43,6 +52,7 @@ private final class CoreAudioTapSession: TapSession {
     private var aggregate = AudioObjectID(kAudioObjectUnknown)
     private var ioProc: AudioDeviceIOProcID?
     private var processor: UnsafeMutablePointer<DSPProcessor>?
+    private(set) var watches: [AudioWatch] = []
 
     init(processes: [AudioObjectID], control: DSPControl) {
         self.control = control
@@ -55,7 +65,8 @@ private final class CoreAudioTapSession: TapSession {
         guard let device = AudioObjectID.device(uid: deviceUID) else {
             throw CoreAudioError(operation: "find the output device", status: kAudioHardwareBadDeviceError)
         }
-        description.muteBehavior = Self.muteBehavior(isActive: isActive)
+        // While this session is being built the app must stay audible, unless it is not playing anyway.
+        description.muteBehavior = isActive ? .mutedWhenTapped : .muted
         try CoreAudioError.check(AudioHardwareCreateProcessTap(description, &tap), "create the tap")
 
         let format = tap.read(AudioProperty(kAudioTapPropertyFormat), initial: AudioStreamBasicDescription())
@@ -71,7 +82,7 @@ private final class CoreAudioTapSession: TapSession {
         try CoreAudioError.check(
             AudioHardwareCreateAggregateDevice(composition as CFDictionary, &aggregate), "create the aggregate device"
         )
-        let inputStreams = try waitForStreams()
+        let inputStreams = try waitForStreams(deviceInputs: device.streamCount(kAudioObjectPropertyScopeInput))
 
         let stereo = device.readArray(
             AudioProperty(kAudioDevicePropertyPreferredChannelsForStereo, scope: kAudioObjectPropertyScopeOutput), of: UInt32(0)
@@ -87,7 +98,20 @@ private final class CoreAudioTapSession: TapSession {
 
         try CoreAudioError.check(AudioDeviceCreateIOProcID(aggregate, renderTap, processor, &ioProc), "create the IO proc")
         aggregate.disableInputStreams(before: inputStreams - 1, for: ioProc)
-        if isActive { try CoreAudioError.check(AudioDeviceStart(aggregate, ioProc), "start the device") }
+        if isActive {
+            try CoreAudioError.check(AudioDeviceStart(aggregate, ioProc), "start the device")
+            // From here on the app is only heard through us. "Muted when tapped" would let it through at its
+            // original volume whenever the IO proc stops, for example when headphones are pulled out.
+            description.muteBehavior = .muted
+            try? tap.writeObject(AudioProperty(kAudioTapPropertyDescription), description)
+        }
+
+        watches = [
+            AudioWatch(object: aggregate, property: AudioProperty(kAudioDevicePropertyIOStoppedAbnormally)),
+            AudioWatch(object: device, property: AudioProperty(kAudioDevicePropertyStreams, scope: kAudioObjectPropertyScopeOutput)),
+            AudioWatch(object: device, property: AudioProperty(kAudioDevicePropertyStreams, scope: kAudioObjectPropertyScopeInput)),
+            AudioWatch(object: device, property: AudioProperty(kAudioAggregateDevicePropertyFullSubDeviceList))
+        ].filter { $0.object.has($0.property) }
     }
 
     func setProcesses(_ processes: [AudioObjectID]) throws {
@@ -96,13 +120,9 @@ private final class CoreAudioTapSession: TapSession {
     }
 
     func setActive(_ isActive: Bool) throws {
-        // While nothing reads the tap, "muted when tapped" would let the app start at its original
-        // volume before the IO proc is running again. If the change fails that is all that happens.
         if isActive {
             try CoreAudioError.check(AudioDeviceStart(aggregate, ioProc), "start the device")
-            setMuteBehavior(isActive: true)
         } else {
-            setMuteBehavior(isActive: false)
             try CoreAudioError.check(AudioDeviceStop(aggregate, ioProc), "stop the device")
         }
     }
@@ -121,18 +141,12 @@ private final class CoreAudioTapSession: TapSession {
         (aggregate, tap) = (AudioObjectID(kAudioObjectUnknown), AudioObjectID(kAudioObjectUnknown))
     }
 
-    private static func muteBehavior(isActive: Bool) -> CATapMuteBehavior { isActive ? .mutedWhenTapped : .muted }
-
-    private func setMuteBehavior(isActive: Bool) {
-        description.muteBehavior = Self.muteBehavior(isActive: isActive)
-        try? tap.writeObject(AudioProperty(kAudioTapPropertyDescription), description)
-    }
-
     /// A new aggregate device publishes its streams shortly after it is created. The tap's is the last input.
-    private func waitForStreams() throws -> Int {
+    /// Until it is there, the last input would be the output device's own microphone.
+    private func waitForStreams(deviceInputs: Int) throws -> Int {
         for _ in 0..<100 {
             let inputs = aggregate.streamCount(kAudioObjectPropertyScopeInput)
-            if inputs > 0, aggregate.streamCount(kAudioObjectPropertyScopeOutput) > 0 { return inputs }
+            if inputs > deviceInputs, aggregate.streamCount(kAudioObjectPropertyScopeOutput) > 0 { return inputs }
             usleep(5_000)
         }
         throw CoreAudioError(operation: "read the aggregate device", status: kAudioHardwareNotReadyError)

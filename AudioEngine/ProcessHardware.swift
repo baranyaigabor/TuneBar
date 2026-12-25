@@ -7,8 +7,10 @@ struct AudioProcess: Equatable, Sendable {
     var isPlaying: Bool
 }
 
-enum ProcessHardwareEvent {
+enum ProcessHardwareEvent: Equatable {
     case changed
+    /// Something the app's tap depends on stopped or changed underneath it.
+    case tapBroken(String)
     /// The audio server restarted and every object ID is invalid.
     case restarted
 }
@@ -21,6 +23,8 @@ protocol ProcessHardware: AnyObject {
     func outputDeviceUIDs() -> Set<String>
     func defaultOutputUID() -> String?
     func startObserving(_ handler: @escaping (ProcessHardwareEvent) -> Void)
+    /// Sends `tapBroken` when one of these changes. Replaces the app's earlier watches.
+    func watch(_ watches: [AudioWatch], for bundleID: String)
     func stopObserving()
 }
 
@@ -37,6 +41,7 @@ final class CoreAudioProcessHardware: ProcessHardware {
     private var handler: ((ProcessHardwareEvent) -> Void)?
     private var systemListeners: [PropertyListener] = []
     private var processListeners: [AudioObjectID: [PropertyListener]] = [:]
+    private var tapListeners: [String: [PropertyListener]] = [:]
 
     func processes() -> [AudioProcess] {
         let objects = AudioObjectID.system.readArray(
@@ -72,8 +77,9 @@ final class CoreAudioProcessHardware: ProcessHardware {
             kAudioHardwarePropertyProcessObjectList, kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultOutputDevice
         ].map { PropertyListener(.system, AudioProperty($0)) { handler(.changed) } }
         systemListeners.append(PropertyListener(.system, AudioProperty(kAudioHardwarePropertyServiceRestarted)) { [weak self] in
+            // The new server does not know our listeners, and every object ID is new.
             self?.identities = [:]
-            self?.observeProcesses([])
+            self?.startObserving(handler)
             handler(.restarted)
         })
     }
@@ -83,6 +89,16 @@ final class CoreAudioProcessHardware: ProcessHardware {
         systemListeners.forEach { $0.cancel() }
         systemListeners = []
         observeProcesses([])
+        for bundleID in tapListeners.keys { watch([], for: bundleID) }
+    }
+
+    func watch(_ watches: [AudioWatch], for bundleID: String) {
+        tapListeners[bundleID]?.forEach { $0.cancel() }
+        tapListeners[bundleID] = nil
+        guard let handler, !watches.isEmpty else { return }
+        tapListeners[bundleID] = watches.map { watch in
+            PropertyListener(watch.object, watch.property) { handler(.tapBroken(bundleID)) }
+        }
     }
 
     private func observeProcesses(_ current: Set<AudioObjectID>) {

@@ -151,7 +151,13 @@ final class AppState {
     func setInputMuted(_ muted: Bool) { deviceController.setInputMuted(muted) }
 
     var micLock: MicLockConfiguration { deviceController.micLock }
-    func setMicLock(_ configuration: MicLockConfiguration) {
+    /// Without a chosen microphone the lock holds the one in use, unless that is the Bluetooth one it guards against.
+    func setMicLock(_ requested: MicLockConfiguration) {
+        var configuration = requested
+        if configuration.isEnabled, configuration.inputUID == nil,
+           let current = inputs.first(where: { $0.uid == inputUID }), current.transport != .bluetooth {
+            configuration.inputUID = current.uid
+        }
         applyMicLock(configuration)
         clearActiveProfile { $0.micLock != nil && $0.micLock != configuration }
     }
@@ -197,6 +203,7 @@ final class AppState {
     func setPopoverVisible(_ visible: Bool) {
         if visible {
             inputMeter.start()
+            processController.refreshPermission()
             refreshLaunchesAtLogin()
         } else {
             inputMeter.stop()

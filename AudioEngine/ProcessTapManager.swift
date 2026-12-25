@@ -30,6 +30,11 @@ final class ProcessTapManager: ProcessAudioControlling {
         var failure: Failure?
         /// When the app stopped playing.
         var idleSince: ContinuousClock.Instant?
+        /// When the settings became neutral while a tap was in place.
+        var neutralSince: ContinuousClock.Instant?
+        var revision = 0
+        /// The session in place no longer plays reliably.
+        var isBroken = false
     }
 
     private struct RunningApp {
@@ -43,6 +48,8 @@ final class ProcessTapManager: ProcessAudioControlling {
     @ObservationIgnored private let worker: TapWorker
     @ObservationIgnored private let idleGrace: Duration
     @ObservationIgnored private let retryDelay: Duration
+    @ObservationIgnored private let removalDelay: Duration
+    private static let maximumAttempts = 3
 
     @ObservationIgnored private var isRunning = false
     /// Results of work started before the last `stop()` are ignored.
@@ -53,6 +60,9 @@ final class ProcessTapManager: ProcessAudioControlling {
     @ObservationIgnored private var outputs: Set<String> = []
     @ObservationIgnored private var defaultOutput: String?
     @ObservationIgnored private var isRequestingPermission = false
+    @ObservationIgnored private var lastPermissionCheck: ContinuousClock.Instant?
+    @ObservationIgnored private var rebuilds: Set<String> = []
+    @ObservationIgnored private var rebuildLimiters: [String: CorrectionLimiter] = [:]
 
     convenience init() {
         self.init(
@@ -62,22 +72,27 @@ final class ProcessTapManager: ProcessAudioControlling {
 
     /// - Parameters:
     ///   - idleGrace: How long a tap keeps running after its app went quiet, before the device may sleep.
+    ///     Long, because the start of the next sound is lost while the device wakes up.
     ///   - retryDelay: A device that has just connected may refuse the first attempt.
+    ///   - removalDelay: How long a tap outlives a return to neutral settings, so dragging a slider
+    ///     across 100% does not interrupt the sound.
     init(
         hardware: any ProcessHardware, authorization: any CaptureAuthorizing, factory: any TapFactory,
-        idleGrace: Duration = .seconds(30), retryDelay: Duration = .milliseconds(500)
+        idleGrace: Duration = .seconds(300), retryDelay: Duration = .milliseconds(500),
+        removalDelay: Duration = .seconds(2)
     ) {
         self.hardware = hardware
         self.authorization = authorization
         worker = TapWorker(factory: factory)
         self.idleGrace = idleGrace
         self.retryDelay = retryDelay
+        self.removalDelay = removalDelay
     }
 
     func start() {
         guard !isRunning else { return }
         isRunning = true
-        permission = authorization.status
+        readPermission()
         hardware.startObserving { [weak self] event in self?.handle(event) }
         refresh()
     }
@@ -101,6 +116,7 @@ final class ProcessTapManager: ProcessAudioControlling {
         } else {
             entries[bundleID]?.settings = settings
             entries[bundleID]?.control.update(settings)
+            if !settings.isNeutral { entries[bundleID]?.neutralSince = nil }
         }
         reconcile(bundleID)
     }
@@ -109,14 +125,36 @@ final class ProcessTapManager: ProcessAudioControlling {
 
     private func handle(_ event: ProcessHardwareEvent) {
         guard isRunning else { return }
-        if event == .restarted { dropAllTaps() }
-        refresh()
+        switch event {
+        case .changed: refresh()
+        case .tapBroken(let bundleID): rebuildSoon(bundleID)
+        case .restarted:
+            dropAllTaps()
+            refresh()
+        }
+    }
+
+    /// Waits a moment, because these changes come in bursts, and slows down if rebuilding does not help.
+    private func rebuildSoon(_ bundleID: String) {
+        guard entries[bundleID]?.applied != nil, rebuilds.insert(bundleID).inserted else { return }
+        entries[bundleID]?.isBroken = true
+        let mayHurry = rebuildLimiters[bundleID, default: CorrectionLimiter()].allow()
+        Task { [weak self] in
+            try? await Task.sleep(for: mayHurry ? .milliseconds(50) : CorrectionLimiter.window)
+            guard let self else { return }
+            rebuilds.remove(bundleID)
+            guard entries[bundleID]?.isBroken == true else { return }
+            entries[bundleID]?.revision += 1
+            reconcile(bundleID)
+        }
     }
 
     private func dropAllTaps() {
         generation += 1
         worker.closeAll()
         for bundleID in entries.keys {
+            hardware.watch([], for: bundleID)
+            entries[bundleID]?.isBroken = false
             entries[bundleID]?.applied = nil
             entries[bundleID]?.isBusy = false
             entries[bundleID]?.failure = nil
@@ -171,7 +209,40 @@ final class ProcessTapManager: ProcessAudioControlling {
         guard let app = running[bundleID],
               let device = Self.target(for: entry.settings, connected: outputs, defaultOutput: defaultOutput) else { return nil }
         let isActive = app.isPlaying || entry.idleSince.map { $0.duration(to: .now) < idleGrace } ?? false
-        return Plan(spec: TapSpec(processes: app.processes, deviceUID: device), isActive: isActive)
+        return Plan(
+            spec: TapSpec(processes: app.processes, deviceUID: device, revision: entry.revision), isActive: isActive
+        )
+    }
+
+    /// True while a tap that is no longer needed should stay a little longer. It passes the sound through unchanged.
+    private func outlivesNeutral(_ bundleID: String, _ entry: Entry) -> Bool {
+        guard entry.settings.isNeutral, !entry.isBroken, running[bundleID] != nil,
+              let device = entry.applied?.spec.deviceUID, device == defaultOutput, outputs.contains(device) else { return false }
+        if let since = entry.neutralSince { return since.duration(to: .now) < removalDelay }
+        guard removalDelay > .zero else { return false }
+        entries[bundleID]?.neutralSince = .now
+        Task { [weak self, removalDelay] in
+            try? await Task.sleep(for: removalDelay)
+            self?.reconcile(bundleID)
+        }
+        return true
+    }
+
+    /// Once every attempt to replace a dead tap has failed, hearing the app at its original volume beats
+    /// not hearing it at all, unless the user muted it.
+    private func releaseDeadTap(_ bundleID: String, _ entry: Entry) {
+        guard let applied = entry.applied, let failure = entry.failure, failure.attempts >= Self.maximumAttempts,
+              !entry.settings.isMuted, entry.isBroken || !outputs.contains(applied.spec.deviceUID) else { return }
+        entries[bundleID]?.isBusy = true
+        let generation = generation
+        worker.move(bundleID, to: nil, isActive: false, control: entry.control) { [weak self] _ in
+            guard let self, generation == self.generation else { return }
+            hardware.watch([], for: bundleID)
+            entries[bundleID]?.isBusy = false
+            entries[bundleID]?.applied = nil
+            entries[bundleID]?.isBroken = false
+            reconcile(bundleID)
+        }
     }
 
     /// Brings one app's tap in line with its settings. Safe to call at any time.
@@ -179,10 +250,11 @@ final class ProcessTapManager: ProcessAudioControlling {
     private func reconcile(_ bundleID: String, isRetry: Bool = false) {
         guard isRunning, let entry = entries[bundleID], !entry.isBusy else { return }
         var plan = plan(for: bundleID, entry)
-        if plan != nil, !isPermitted() {
+        if plan != nil, !isPermitted(isTapped: entry.applied != nil) {
             plan = nil
             if permission == .denied { report(Self.permissionMessage, for: bundleID) }
         } else if plan == nil {
+            if outlivesNeutral(bundleID, entry) { return }
             entries[bundleID]?.failure = nil
             report(nil, for: bundleID)
         }
@@ -191,27 +263,40 @@ final class ProcessTapManager: ProcessAudioControlling {
             if plan == nil, entry.settings.isNeutral { entries[bundleID] = nil }
             return
         }
-        guard plan == nil || isRetry || plan != entry.failure?.plan else { return }
+        guard plan == nil || isRetry || plan != entry.failure?.plan else {
+            releaseDeadTap(bundleID, entry)
+            return
+        }
 
         entries[bundleID]?.isBusy = true
         let generation = generation
-        worker.move(bundleID, to: plan?.spec, isActive: plan?.isActive ?? false, control: entry.control) { [weak self] error in
-            self?.finish(bundleID, plan, error, generation: generation)
+        worker.move(bundleID, to: plan?.spec, isActive: plan?.isActive ?? false, control: entry.control) { [weak self] outcome in
+            self?.finish(bundleID, plan, outcome, generation: generation)
         }
     }
 
-    private func finish(_ bundleID: String, _ plan: Plan?, _ error: CoreAudioError?, generation: Int) {
+    private func finish(_ bundleID: String, _ plan: Plan?, _ outcome: TapOutcome, generation: Int) {
         guard generation == self.generation, var entry = entries[bundleID] else { return }
         entry.isBusy = false
-        if let error {
+        if case .failed(let error) = outcome {
+            // The previous session stays, so `applied` does too.
             let attempts = entry.failure?.plan == plan ? (entry.failure?.attempts ?? 0) + 1 : 1
-            entry.applied = nil
             entry.failure = Failure(plan: plan, attempts: attempts)
             report("TuneBar could not control this app: failed to \(error.operation) (\(error.status)).", for: bundleID)
-            if attempts < 3 { retry(bundleID, plan) }
+            if attempts < Self.maximumAttempts { retry(bundleID, plan) }
         } else {
             entry.applied = plan
             entry.failure = nil
+            switch outcome {
+            case .opened(let watches):
+                entry.isBroken = false
+                hardware.watch(watches, for: bundleID)
+            case .closed:
+                entry.isBroken = false
+                entry.neutralSince = nil
+                hardware.watch([], for: bundleID)
+            case .adjusted, .failed: break
+            }
             if plan != nil { report(nil, for: bundleID) }
         }
         entries[bundleID] = entry
@@ -246,20 +331,34 @@ final class ProcessTapManager: ProcessAudioControlling {
     }
 
     /// Asks the user the first time a tap is needed. Until they agree no tap is made, since it would be silent.
-    private func isPermitted() -> Bool {
-        let status = authorization.status
-        if permission != status { permission = status }
-        if status == .unknown, !isRequestingPermission {
+    /// Asking macOS takes several milliseconds, too long for every step of a slider drag.
+    private func isPermitted(isTapped: Bool) -> Bool {
+        let isRecent = lastPermissionCheck.map { $0.duration(to: .now) < .seconds(1) } ?? false
+        if !isRecent, !(isTapped && permission == .granted) { readPermission() }
+        if permission == .unknown, !isRequestingPermission {
             isRequestingPermission = true
             authorization.request { [weak self] in
                 guard let self else { return }
                 isRequestingPermission = false
-                permission = authorization.status
+                readPermission()
                 // Still unknown means the prompt could not be shown; asking again would loop.
                 if permission != .unknown { for bundleID in entries.keys { reconcile(bundleID) } }
             }
         }
-        return status == .granted
+        return permission == .granted
+    }
+
+    func refreshPermission() {
+        guard isRunning else { return }
+        let previous = permission
+        readPermission()
+        if permission != previous { for bundleID in entries.keys { reconcile(bundleID) } }
+    }
+
+    private func readPermission() {
+        lastPermissionCheck = .now
+        let status = authorization.status
+        if permission != status { permission = status }
     }
 
     /// For tests: waits until no tap is being changed.

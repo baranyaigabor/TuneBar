@@ -15,6 +15,18 @@ private final class FakeDeviceHardware: DeviceHardware {
     var list = [speakers, mic]
     var defaults: [AudioDirection: String] = [.output: "speakers", .input: "mic"]
     var controls: [AudioDirection: Controls] = [.output: Controls(), .input: Controls()]
+    /// Inputs with controls of their own; the others share `controls`.
+    var ownInputs: [String: Controls] = [:]
+    /// Events in the order they reached the hardware.
+    var log: [String] = []
+    /// The driver reports the old volume until `catchUp`.
+    var isSlow = false
+    private var pendingVolume: Float?
+    func catchUp() {
+        isSlow = false
+        if let pendingVolume { controls[.input]?.volume = pendingVolume }
+        handler?(.controlsChanged(.input))
+    }
     /// Every change of a default device that TuneBar made.
     var switches: [String] = []
     /// Another app that takes the input back each time.
@@ -26,19 +38,31 @@ private final class FakeDeviceHardware: DeviceHardware {
     func defaultUID(_ direction: AudioDirection) -> String? { defaults[direction] }
     func setDefault(_ uid: String, _ direction: AudioDirection) {
         switches.append(uid)
+        log.append("default \(direction) \(uid)")
         takeOver(uid, direction)
         if direction == .input, let rivalInput { takeOver(rivalInput, direction) }
     }
-    func volume(of uid: String, _ direction: AudioDirection) -> Float? { controls[direction]?.volume }
-    func canSetVolume(of uid: String, _ direction: AudioDirection) -> Bool { controls[direction]?.volume != nil }
-    func setVolume(_ volume: Float, of uid: String, _ direction: AudioDirection) {
-        controls[direction]?.volume = volume
-        handler?(.controlsChanged(direction))
+    private func state(_ uid: String, _ direction: AudioDirection) -> Controls? {
+        direction == .input ? ownInputs[uid] ?? controls[.input] : controls[direction]
     }
-    func isMuted(_ uid: String, _ direction: AudioDirection) -> Bool? { controls[direction]?.isMuted }
+    private func change(_ uid: String, _ direction: AudioDirection, _ change: (inout Controls) -> Void) {
+        if direction == .input, ownInputs[uid] != nil { change(&ownInputs[uid]!) } else { change(&controls[direction]!) }
+        if defaults[direction] == uid { handler?(.controlsChanged(direction)) }
+    }
+    func volume(of uid: String, _ direction: AudioDirection) -> Float? { state(uid, direction)?.volume }
+    func canSetVolume(of uid: String, _ direction: AudioDirection) -> Bool { volume(of: uid, direction) != nil }
+    func setVolume(_ volume: Float, of uid: String, _ direction: AudioDirection) {
+        if isSlow {
+            pendingVolume = volume
+            handler?(.controlsChanged(direction))
+        } else {
+            change(uid, direction) { $0.volume = volume }
+        }
+    }
+    func isMuted(_ uid: String, _ direction: AudioDirection) -> Bool? { state(uid, direction)?.isMuted }
     func setMuted(_ muted: Bool, _ uid: String, _ direction: AudioDirection) {
-        controls[direction]?.isMuted = muted
-        handler?(.controlsChanged(direction))
+        log.append("\(muted ? "mute" : "unmute") \(uid)")
+        change(uid, direction) { $0.isMuted = muted }
     }
     func startObserving(_ handler: @escaping (DeviceHardwareEvent) -> Void) { self.handler = handler }
     func watchControls(of uid: String?, _ direction: AudioDirection) { watched[direction] = uid }
@@ -248,6 +272,93 @@ private final class FakeDeviceHardware: DeviceHardware {
         manager.setInputMuted(true)
         hardware.setVolume(0.4, of: "mic", .input)
         #expect(!manager.isInputMuted && manager.inputGain == 0.4)
+    }
+
+    // MARK: Mute that has to survive
+
+    private func muteThroughVolume(_ store: MutedVolumeStore) -> AudioDeviceManager {
+        hardware.controls[.input] = .init(volume: 0.6, isMuted: nil)
+        let manager = AudioDeviceManager(hardware: hardware, mutedVolumes: store)
+        manager.start()
+        manager.setInputMuted(true)
+        return manager
+    }
+
+    @Test func quittingWhileMutedGivesTheGainBack() {
+        let store = MutedVolumeStore.inMemory()
+        let manager = muteThroughVolume(store)
+        #expect(hardware.controls[.input]?.volume == 0)
+        manager.stop()
+        #expect(hardware.controls[.input]?.volume == 0.6)
+        let left = store.load().values.flatMap(\.keys)
+        #expect(left == [])
+    }
+
+    @Test func aCrashWhileMutedCanStillBeUndone() {
+        let store = MutedVolumeStore.inMemory()
+        _ = muteThroughVolume(store)
+        let next = AudioDeviceManager(hardware: hardware, mutedVolumes: store)
+        next.start()
+        #expect(next.isInputMuted && next.inputGain == 0.6)
+        next.setInputMuted(false)
+        #expect(hardware.controls[.input]?.volume == 0.6)
+    }
+
+    @Test func aSlowDriverDoesNotEndTheMute() {
+        hardware.controls[.input] = .init(volume: 0.6, isMuted: nil)
+        let manager = makeManager()
+        manager.start()
+        hardware.isSlow = true
+        manager.setInputMuted(true)
+        #expect(manager.isInputMuted)
+        hardware.catchUp()
+        #expect(manager.isInputMuted)
+        manager.setInputMuted(false)
+        #expect(hardware.controls[.input]?.volume == 0.6)
+    }
+
+    private func startMuted() -> AudioDeviceManager {
+        hardware.ownInputs = ["mic": .init(), "airpods": .init(), "usb": .init()]
+        let manager = makeManager()
+        manager.start()
+        manager.setInputMuted(true)
+        hardware.log = []
+        return manager
+    }
+
+    @Test func autoSwitchMutesTheNewMicrophoneBeforeUsingIt() {
+        let manager = startMuted()
+        manager.isAutoSwitchEnabled = true
+        hardware.connect(FakeDeviceHardware.airpods)
+        #expect(manager.defaultInputUID == "airpods" && manager.isInputMuted)
+        let mute = hardware.log.firstIndex(of: "mute airpods")
+        let change = hardware.log.firstIndex(of: "default input airpods") ?? hardware.log.count
+        #expect(mute.map { $0 < change } == true)
+    }
+
+    @Test func aSwitchByMacOSKeepsTheMuteToo() {
+        let manager = startMuted()
+        hardware.connect(FakeDeviceHardware.airpods)
+        hardware.takeOver("airpods", .input)
+        #expect(manager.defaultInputUID == "airpods" && manager.isInputMuted)
+        #expect(hardware.ownInputs["airpods"]?.isMuted == true)
+    }
+
+    @Test func micLockTakingOverLeavesTheOtherMicrophoneAlone() {
+        let manager = startMuted()
+        manager.micLock = MicLockConfiguration(isEnabled: true, inputUID: "mic")
+        hardware.connect(FakeDeviceHardware.airpods)
+        hardware.takeOver("airpods", .input)
+        #expect(manager.defaultInputUID == "mic" && manager.isInputMuted)
+        #expect(hardware.ownInputs["airpods"]?.isMuted == false)
+    }
+
+    @Test func anUnmutedMicrophoneStaysUnmuted() {
+        let manager = startMuted()
+        manager.setInputMuted(false)
+        manager.isAutoSwitchEnabled = true
+        hardware.connect(FakeDeviceHardware.airpods)
+        #expect(manager.defaultInputUID == "airpods" && !manager.isInputMuted)
     }
 
     @Test func nothingHappensAfterStop() {
