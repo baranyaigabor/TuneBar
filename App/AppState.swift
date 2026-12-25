@@ -50,6 +50,7 @@ final class AppState {
             processController.apply(entry.settings, to: bundleID)
         }
         updateAppNames()
+        refreshLaunchesAtLogin()
 
         // Listen before reading, so a command sent in between is not missed.
         if stores.shared != nil {
@@ -192,6 +193,7 @@ final class AppState {
     func setPopoverVisible(_ visible: Bool) {
         if visible {
             inputMeter.start()
+            refreshLaunchesAtLogin()
         } else {
             inputMeter.stop()
         }
@@ -377,6 +379,22 @@ final class AppState {
 
     // MARK: General
 
+    /// The real status, which the user can also change in System Settings.
     private(set) var launchesAtLogin = false
-    func setLaunchesAtLogin(_ enabled: Bool) { launchesAtLogin = enabled }
+    /// Why the last change failed, or `nil`.
+    private(set) var launchAtLoginError: String?
+
+    func setLaunchesAtLogin(_ enabled: Bool) {
+        do {
+            try stores.loginItem.setEnabled(enabled)
+            launchAtLoginError = nil
+        } catch {
+            launchAtLoginError = error.localizedDescription
+            logger.error("Cannot change launch at login: \(error)")
+        }
+        refreshLaunchesAtLogin()
+    }
+
+    /// Reads the status again. Call when a view that shows it appears.
+    func refreshLaunchesAtLogin() { launchesAtLogin = stores.loginItem.isEnabled }
 }
