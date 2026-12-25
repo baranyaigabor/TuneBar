@@ -2,7 +2,7 @@ extension AppState {
     /// The composition root.
     static func live() -> AppState {
         AppState(
-            devices: PreviewDeviceController(),
+            devices: AudioDeviceManager(),
             processes: ProcessTapManager(),
             meter: InputMeterManager()
         )
