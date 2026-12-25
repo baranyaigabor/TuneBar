@@ -37,8 +37,9 @@ import Testing
     @Test func limiterAllowsABurstThenPauses() {
         var limiter = CorrectionLimiter()
         let start = ContinuousClock.now
-        for _ in 0..<CorrectionLimiter.limit { #expect(limiter.allow(at: start)) }
-        #expect(!limiter.allow(at: start + .seconds(1)))
-        #expect(limiter.allow(at: start + CorrectionLimiter.window))
+        let burst = (0...CorrectionLimiter.limit).map { _ in limiter.allow(at: start) }
+        #expect(burst == Array(repeating: true, count: CorrectionLimiter.limit) + [false])
+        let later = limiter.allow(at: start + CorrectionLimiter.window)
+        #expect(later)
     }
 }
