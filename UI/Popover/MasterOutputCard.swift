@@ -29,6 +29,7 @@ struct MasterOutputCard: View {
                     symbolName: "speaker.slash.fill",
                     isMuted: state.isOutputMuted
                 ) { state.setOutputMuted(!state.isOutputMuted) }
+                .disabled(!state.canMuteOutput)
             }
             if !state.canSetOutputVolume {
                 Text("Use the controls on this device to change its volume.")

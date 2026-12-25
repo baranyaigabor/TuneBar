@@ -1,7 +1,7 @@
 import Testing
 
 @MainActor
-private final class FakeDeviceHardware: DeviceHardware {
+final class FakeDeviceHardware: DeviceHardware {
     struct Controls {
         var volume: Float? = 0.5
         var isMuted: Bool? = false
@@ -230,7 +230,7 @@ private final class FakeDeviceHardware: DeviceHardware {
         #expect(hardware.watched[.output] == "airpods")
         manager.setOutputVolume(0.3)
         manager.setOutputMuted(true)
-        #expect(!manager.isOutputMuted)
+        #expect(!manager.isOutputMuted && !manager.canMuteOutput && manager.canMuteInput)
     }
 
     @Test func deviceRoundingDoesNotMoveTheSlider() {
