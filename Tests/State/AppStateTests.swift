@@ -102,8 +102,23 @@ import Testing
         airpods.name = "Renamed"
         launch.devices.devices.append(airpods)
         #expect(launch.state.knownDevices.first { $0.uid == "airpods" }?.name == "Renamed")
+        // The new name is also what is remembered.
+        await Task.yield()
+        launch.state.stop()
+        let next = Launch(directory) { $0.devices.devices.removeAll { $0.uid == "airpods" } }
+        #expect(next.state.knownDevices.first { $0.uid == "airpods" }?.name == "Renamed")
         #expect(launch.state.knownDevices.filter { $0.uid == "airpods" }.count == 1)
         #expect(launch.state.priorities.outputs == ["airpods", "usb", "speakers"])
+    }
+
+    @Test func onlyADisconnectedDeviceCanBeForgotten() {
+        let launch = Launch(directory)
+        launch.state.forgetDevice(uid: "airpods")
+        #expect(launch.state.priorities.outputs.contains("airpods"))
+        launch.devices.devices.removeAll { $0.uid == "airpods" }
+        launch.state.forgetDevice(uid: "airpods")
+        #expect(!launch.state.knownDevices.contains { $0.uid == "airpods" })
+        #expect(!launch.state.priorities.outputs.contains("airpods") && !launch.state.priorities.inputs.contains("airpods"))
     }
 
     // MARK: Mixer

@@ -10,10 +10,21 @@ struct SharedProfile: Codable, Equatable, Identifiable, Sendable {
 }
 
 struct SharedSnapshot: Codable, Equatable, Sendable {
+    /// False once TuneBar has quit: nothing holds the lock any more and the mute state may be outdated.
+    var isRunning = false
     var isMicMuted = false
+    /// Some microphones have neither a mute nor a level control.
+    var canMuteMic = true
     var isMicLockEnabled = false
     var profiles: [SharedProfile] = []
     var activeProfileID: UUID?
+    /// The latest commands the app has carried out, whether or not they changed anything.
+    var handledCommands: [UUID] = []
+}
+
+struct ReceivedCommand: Equatable, Identifiable, Sendable {
+    var id: UUID
+    var command: SharedCommand
 }
 
 enum SharedCommand: Codable, Equatable, Sendable {
@@ -49,7 +60,7 @@ struct SharedGroupStore: Sendable {
     }
 
     /// Older commands are dropped, so a mute tapped while TuneBar was closed does not fire at the next launch.
-    static let commandLifetime: TimeInterval = 180
+    static let commandLifetime: TimeInterval = 10
 
     private let directory: URL?
 
@@ -57,6 +68,8 @@ struct SharedGroupStore: Sendable {
     init(directory: URL? = nil) {
         self.directory = directory ?? Self.appGroupDirectory
     }
+
+    var isAvailable: Bool { directory != nil }
 
     /// Returns an empty snapshot if none was published yet or the file is malformed.
     func loadSnapshot() -> SharedSnapshot {
@@ -75,15 +88,35 @@ struct SharedGroupStore: Sendable {
     }
 
     /// Stores the command, then posts `SharedSignal.commandPosted`.
-    func send(_ command: SharedCommand, at date: Date = Date()) throws {
+    @discardableResult
+    func send(_ command: SharedCommand, at date: Date = Date()) throws -> UUID {
         guard let directory else { throw StoreError.containerUnavailable }
-        let url = Self.commandsURL(in: directory).appendingPathComponent("\(UUID().uuidString).json")
-        try write(QueuedCommand(createdAt: date, command: command), to: url)
+        let id = UUID()
+        try write(QueuedCommand(id: id, createdAt: date, command: command), to: Self.commandURL(id, in: directory))
         SharedSignal.commandPosted.post()
+        return id
+    }
+
+    /// Sends a command and waits until the app has carried it out. Returns the resulting snapshot, or `nil`
+    /// if the app did not answer in time. The command is withdrawn then, so it cannot surprise the user later.
+    func deliver(
+        _ command: SharedCommand, timeout: Duration = .seconds(5), pollInterval: Duration = .milliseconds(50)
+    ) async throws -> SharedSnapshot? {
+        guard let directory else { throw StoreError.containerUnavailable }
+        let id = try send(command)
+        // Also when the task is cancelled.
+        defer { try? FileManager.default.removeItem(at: Self.commandURL(id, in: directory)) }
+        let deadline = ContinuousClock.now + timeout
+        while true {
+            let snapshot = loadSnapshot()
+            if snapshot.handledCommands.contains(id) { return snapshot }
+            guard ContinuousClock.now < deadline else { return nil }
+            try await Task.sleep(for: pollInterval)
+        }
     }
 
     /// Returns waiting commands oldest first and removes them. Malformed and expired files are removed too.
-    func drainCommands(now: Date = Date()) -> [SharedCommand] {
+    func drainCommands(now: Date = Date()) -> [ReceivedCommand] {
         guard let directory else { return [] }
         let files = (try? FileManager.default.contentsOfDirectory(
             at: Self.commandsURL(in: directory), includingPropertiesForKeys: nil
@@ -100,10 +133,11 @@ struct SharedGroupStore: Sendable {
             // A date in the future means the clock was changed; its real age is unknown.
             .filter { abs(now.timeIntervalSince($0.createdAt)) <= Self.commandLifetime }
             .sorted { $0.createdAt < $1.createdAt }
-            .map(\.command)
+            .map { ReceivedCommand(id: $0.id, command: $0.command) }
     }
 
     private struct QueuedCommand: Codable {
+        var id: UUID
         var createdAt: Date
         var command: SharedCommand
     }
@@ -115,6 +149,9 @@ struct SharedGroupStore: Sendable {
 
     private static func snapshotURL(in directory: URL) -> URL { directory.appendingPathComponent("snapshot.json") }
     private static func commandsURL(in directory: URL) -> URL { directory.appendingPathComponent("Commands") }
+    private static func commandURL(_ id: UUID, in directory: URL) -> URL {
+        commandsURL(in: directory).appendingPathComponent("\(id.uuidString).json")
+    }
 
     // MARK: App Group
 

@@ -2,6 +2,11 @@ import Foundation
 
 enum AudioTransport: String, Codable, Sendable {
     case builtIn, usb, bluetooth, hdmi, displayPort, airPlay, thunderbolt, virtual, aggregate, other
+
+    /// A kind this version does not know is still a usable device.
+    init(from decoder: any Decoder) throws {
+        self = AudioTransport(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .other
+    }
 }
 
 struct AudioDevice: Identifiable, Hashable, Codable, Sendable {
@@ -50,6 +55,17 @@ struct AppAudioSettings: Codable, Hashable, Sendable {
     }
 }
 
+extension AppAudioSettings {
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            volume: values.value(.volume, or: 1), isMuted: values.value(.isMuted, or: false),
+            balance: values.value(.balance, or: 0), isMono: values.value(.isMono, or: false),
+            outputDeviceUID: values.value(.outputDeviceUID)
+        )
+    }
+}
+
 struct InputLevel: Equatable, Sendable {
     static let silent = InputLevel(peak: 0, rms: 0)
     /// Linear, 0...1.
@@ -63,10 +79,24 @@ struct DevicePriorities: Codable, Equatable, Sendable {
     var inputs: [String] = []
 }
 
+extension DevicePriorities {
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(outputs: values.elements(.outputs), inputs: values.elements(.inputs))
+    }
+}
+
 struct MicLockConfiguration: Codable, Equatable, Sendable {
     var isEnabled = false
     /// The input to hold. `nil` means the built-in microphone, or another wired one if there is none.
     var inputUID: String?
+}
+
+extension MicLockConfiguration {
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(isEnabled: values.value(.isEnabled, or: false), inputUID: values.value(.inputUID))
+    }
 }
 
 struct AudioProfile: Identifiable, Codable, Equatable, Sendable {
@@ -80,6 +110,18 @@ struct AudioProfile: Identifiable, Codable, Equatable, Sendable {
     var micLock: MicLockConfiguration?
     /// Keyed by bundle ID.
     var apps: [String: AppAudioSettings] = [:]
+}
+
+extension AudioProfile {
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try values.decode(UUID.self, forKey: .id), name: try values.decode(String.self, forKey: .name),
+            symbolName: values.value(.symbolName, or: "slider.horizontal.3"),
+            outputUID: values.value(.outputUID), inputUID: values.value(.inputUID),
+            micLock: values.value(.micLock), apps: values.elements(.apps)
+        )
+    }
 }
 
 enum CapturePermission: String, Sendable {

@@ -15,7 +15,9 @@ struct AppStores {
     /// The user's real data. Only the running app may use this.
     static func live() -> AppStores {
         var stores = AppStores(directory: .applicationSupportDirectory.appending(path: "TuneBar"))
-        stores.shared = SharedGroupStore()
+        let shared = SharedGroupStore()
+        // Builds without a signing team have no App Group, and so no Control Center.
+        stores.shared = shared.isAvailable ? shared : nil
         stores.loginItem = SystemLoginItem()
         stores.reloadControls = {
             guard #available(macOS 26, *) else { return }

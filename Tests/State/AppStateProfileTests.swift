@@ -31,6 +31,26 @@ import Testing
         #expect(state.appSettings(for: music).volume == 0.2)
     }
 
+    /// The preview engine does not enforce Mic Lock, so this uses the real rules.
+    @Test func activationMovesALockedMicrophone() {
+        let hardware = FakeDeviceHardware()
+        hardware.list.append(FakeDeviceHardware.usbMic)
+        let state = AppState(
+            devices: AudioDeviceManager(hardware: hardware), processes: PreviewProcessController(), meter: PreviewInputMeter()
+        )
+        state.start()
+        state.selectInput(uid: "usb")
+        state.setMicLock(MicLockConfiguration(isEnabled: true, inputUID: "usb"))
+        state.createProfile(name: "Desk", symbolName: "desktopcomputer")
+        let desk = state.profiles.last!.id
+        state.setMicLock(MicLockConfiguration(isEnabled: true, inputUID: "mic"))
+        #expect(state.inputUID == "mic")
+        state.setInputMuted(true)
+        state.activateProfile(id: desk)
+        #expect(state.inputUID == "usb" && state.activeProfileID == desk)
+        #expect(state.isInputMuted)
+    }
+
     @Test func activationLeavesUnmentionedAppsAlone() {
         let launch = Launch(directory)
         launch.state.updateApp(faceTime) { $0.volume = 0.4 }

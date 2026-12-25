@@ -30,10 +30,11 @@ struct MicrophoneCard: View {
                     symbolName: "mic.slash.fill",
                     isMuted: state.isInputMuted
                 ) { state.setInputMuted(!state.isInputMuted) }
+                .disabled(!state.canMuteInput)
             }
             InputLevelMeter()
             if !state.canSetInputGain {
-                Text("This microphone sets its own level.")
+                Text(state.canMuteInput ? "This microphone sets its own level." : "This microphone can’t be adjusted or muted here.")
                     .font(.metadata)
                     .foregroundStyle(.secondary)
             }

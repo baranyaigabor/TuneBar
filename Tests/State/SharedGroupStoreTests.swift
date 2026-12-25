@@ -34,16 +34,16 @@ import Testing
             .setMicMuted(true), .setMicLock(true), .switchProfile(UUID()), .setMicMuted(false), .setMicLock(false)
         ]
         for command in commands { try store.send(command) }
-        #expect(store.drainCommands() == commands)
+        #expect(store.drainCommands().map(\.command) == commands)
         #expect(store.drainCommands().isEmpty)
     }
 
     @Test func orderFollowsTheSendTimeNotTheFileName() throws {
         let now = Date()
-        for age in [10, 30, 20] {
+        for age in [1, 3, 2] {
             try store.send(.switchProfile(uuid(age)), at: now.addingTimeInterval(-Double(age)))
         }
-        #expect(store.drainCommands(now: now) == [30, 20, 10].map { .switchProfile(uuid($0)) })
+        #expect(store.drainCommands(now: now).map(\.command) == [3, 2, 1].map { .switchProfile(uuid($0)) })
     }
 
     @Test func staleCommandsAreDroppedAndDeleted() throws {
@@ -52,7 +52,7 @@ import Testing
         try store.send(.setMicMuted(true), at: now.addingTimeInterval(-lifetime - 1))
         try store.send(.setMicMuted(true), at: now.addingTimeInterval(lifetime + 1))
         try store.send(.setMicLock(true), at: now.addingTimeInterval(-lifetime + 1))
-        #expect(store.drainCommands(now: now) == [.setMicLock(true)])
+        #expect(store.drainCommands(now: now).map(\.command) == [.setMicLock(true)])
         #expect(directory.files(in: "Commands").isEmpty)
     }
 
@@ -60,7 +60,7 @@ import Testing
         try store.send(.setMicLock(true))
         let commands = directory.url.appending(path: "Commands")
         try Data("not json".utf8).write(to: commands.appending(path: "bad.json"))
-        #expect(store.drainCommands() == [.setMicLock(true)])
+        #expect(store.drainCommands().map(\.command) == [.setMicLock(true)])
     }
 
     @Test func concurrentSendersDoNotLoseCommands() async throws {
@@ -72,9 +72,31 @@ import Testing
         #expect(store.drainCommands().count == 50)
     }
 
+    @Test func deliveryWaitsForTheAnswerToItsOwnCommand() async throws {
+        let store = store
+        async let result = store.deliver(.setMicMuted(true), pollInterval: .milliseconds(2))
+        var received: [ReceivedCommand] = []
+        while received.isEmpty {
+            received = store.drainCommands()
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        // The state already matches, but the command has not been carried out yet.
+        try store.saveSnapshot(SharedSnapshot(isMicMuted: true, handledCommands: [UUID()]))
+        try await Task.sleep(for: .milliseconds(20))
+        try store.saveSnapshot(SharedSnapshot(isMicMuted: false, handledCommands: received.map(\.id)))
+        #expect(try await result?.isMicMuted == false)
+    }
+
+    @Test func anUnansweredCommandIsWithdrawn() async throws {
+        let result = try await store.deliver(.setMicMuted(false), timeout: .milliseconds(30), pollInterval: .milliseconds(5))
+        #expect(result == nil)
+        #expect(store.drainCommands().isEmpty)
+    }
+
     @Test func withoutAnAppGroupNothingIsWritten() {
         // The test bundle has no TuneBarAppGroup key, so the default store has no container.
         #expect(SharedGroupStore.appGroupDirectory == nil)
+        #expect(!SharedGroupStore().isAvailable)
         #expect(SharedGroupStore().loadSnapshot() == SharedSnapshot())
         #expect(throws: SharedGroupStore.StoreError.self) { try SharedGroupStore().send(.setMicMuted(true)) }
     }

@@ -77,7 +77,31 @@ import Testing
         try launch.shared.send(.setMicMuted(true))
         try await Task.sleep(for: .milliseconds(50))
         #expect(!launch.state.isInputMuted)
-        #expect(launch.shared.drainCommands() == [.setMicMuted(true)])
+        #expect(launch.shared.drainCommands().map(\.command) == [.setMicMuted(true)])
+    }
+
+    @Test func quittingTellsControlCenter() {
+        let launch = Launch(directory)
+        launch.state.setMicLock(MicLockConfiguration(isEnabled: true))
+        #expect(launch.shared.loadSnapshot().isRunning)
+        let reloads = launch.reloads.value
+        launch.state.stop()
+        #expect(!launch.shared.loadSnapshot().isRunning)
+        #expect(launch.shared.loadSnapshot().isMicLockEnabled)
+        #expect(launch.reloads.value == reloads + 1)
+    }
+
+    @Test func oppositeCommandsHandledTogetherAreBothConfirmed() throws {
+        let launch = Launch(directory, starts: false)
+        let ids = [try launch.shared.send(.setMicMuted(true)), try launch.shared.send(.setMicMuted(false))]
+        launch.state.start()
+        #expect(launch.shared.loadSnapshot().handledCommands == ids)
+        #expect(!launch.state.isInputMuted)
+    }
+
+    @Test func aMicrophoneThatCannotBeMutedIsReported() {
+        let launch = Launch(directory) { $0.devices.canMuteInput = false }
+        #expect(!launch.shared.loadSnapshot().canMuteMic)
     }
 
     @Test func stateIsReleasedWhileObserving() async {

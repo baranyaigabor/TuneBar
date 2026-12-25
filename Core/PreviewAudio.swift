@@ -16,9 +16,11 @@ final class PreviewDeviceController: AudioDeviceControlling {
     var outputVolume: Float = 0.6
     var isOutputMuted = false
     var canSetOutputVolume = true
+    var canMuteOutput = true
     var inputGain: Float = 0.7
     var isInputMuted = false
     var canSetInputGain = true
+    var canMuteInput = true
     var priorities = DevicePriorities(outputs: ["airpods", "usb", "speakers"], inputs: ["usb", "mic"])
     var isAutoSwitchEnabled = true
     var micLock = MicLockConfiguration()

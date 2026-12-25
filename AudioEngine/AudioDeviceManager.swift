@@ -11,9 +11,11 @@ final class AudioDeviceManager: AudioDeviceControlling {
     private(set) var outputVolume: Float = 0
     private(set) var isOutputMuted = false
     private(set) var canSetOutputVolume = false
+    private(set) var canMuteOutput = false
     private(set) var inputGain: Float = 0
     private(set) var isInputMuted = false
     private(set) var canSetInputGain = false
+    private(set) var canMuteInput = false
 
     var priorities = DevicePriorities()
     var isAutoSwitchEnabled = false
@@ -268,15 +270,18 @@ final class AudioDeviceManager: AudioDeviceControlling {
             }
         }
         let canSet = uid.map { hardware.canSetVolume(of: $0, direction) } ?? false
+        let canMute = canSet || uid.map { hardware.isMuted($0, direction) != nil } ?? false
         // Devices round to their own steps; ignore that, so a dragged slider does not jitter.
         let shown = direction == .output ? outputVolume : inputGain
         if !isSameDevice || abs((volume ?? 1) - shown) >= 0.01 { publish(volume: volume ?? 1, direction) }
         if direction == .output {
             if isOutputMuted != isMuted { isOutputMuted = isMuted }
             if canSetOutputVolume != canSet { canSetOutputVolume = canSet }
+            if canMuteOutput != canMute { canMuteOutput = canMute }
         } else {
             if isInputMuted != isMuted { isInputMuted = isMuted }
             if canSetInputGain != canSet { canSetInputGain = canSet }
+            if canMuteInput != canMute { canMuteInput = canMute }
         }
     }
 

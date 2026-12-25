@@ -34,9 +34,13 @@ The app runs on macOS 15. `ControlWidget` needs macOS 26, so the extension targe
 
 The app is not sandboxed; the extension is, as the system requires. They share a team-prefixed App Group.
 
+TuneBar uses two system functions that are not in the public headers: one reads the audio capture permission, because a tap without it is silent; the other finds the app that owns a helper process. If either is missing, no app is silenced: taps are not created, or helpers are listed separately.
+
 ## Building
 
 `TuneBar.xcodeproj` is generated from `project.yml` with XcodeGen and is not committed. Sources are picked up by folder, so adding a file needs no project change. Put `DEVELOPMENT_TEAM = <your team ID>` in `Config/Local.xcconfig`.
+
+Without a team, add `CODE_SIGN_IDENTITY=-` to the build command. Everything works except the Control Center controls, which need the App Group.
 
 ```sh
 xcodegen generate

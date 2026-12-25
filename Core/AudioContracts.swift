@@ -14,10 +14,13 @@ protocol AudioDeviceControlling: AnyObject {
     var outputVolume: Float { get }
     var isOutputMuted: Bool { get }
     var canSetOutputVolume: Bool { get }
+    /// False for a device with neither a mute nor a volume control.
+    var canMuteOutput: Bool { get }
     /// 0...1
     var inputGain: Float { get }
     var isInputMuted: Bool { get }
     var canSetInputGain: Bool { get }
+    var canMuteInput: Bool { get }
 
     /// Enforced only when a device connects or disconnects, so a manual choice holds until then.
     var priorities: DevicePriorities { get set }
