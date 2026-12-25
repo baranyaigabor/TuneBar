@@ -139,3 +139,61 @@ extension SharedSignal {
         )
     }
 }
+
+/// Calls `handler` on the main run loop each time the signal is posted, until cancelled or released.
+///
+/// The notification center gets a number instead of a pointer to this object. A notification that is
+/// already on its way when the observer goes away finds no handler, rather than freed memory.
+final class SharedSignalObserver: Sendable {
+    private let token: UInt
+    private let signal: SharedSignal
+
+    init(_ signal: SharedSignal, handler: @escaping @Sendable () -> Void) {
+        self.signal = signal
+        token = Handlers.shared.add(handler)
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            UnsafeRawPointer(bitPattern: token),
+            { _, observer, _, _, _ in Handlers.shared.handler(for: UInt(bitPattern: observer))?() },
+            signal.rawValue as CFString,
+            nil,
+            .deliverImmediately
+        )
+    }
+
+    deinit { cancel() }
+
+    var isActive: Bool { Handlers.shared.handler(for: token) != nil }
+
+    /// Safe to call more than once and from any thread.
+    func cancel() {
+        guard Handlers.shared.remove(token) else { return }
+        CFNotificationCenterRemoveObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            UnsafeRawPointer(bitPattern: token),
+            CFNotificationName(signal.rawValue as CFString),
+            nil
+        )
+    }
+
+    /// `@unchecked` because the lock guards all mutable state.
+    private final class Handlers: @unchecked Sendable {
+        static let shared = Handlers()
+
+        private let lock = NSLock()
+        private var handlers: [UInt: @Sendable () -> Void] = [:]
+        private var lastToken: UInt = 0
+
+        func add(_ handler: @escaping @Sendable () -> Void) -> UInt {
+            lock.withLock {
+                // Starts at 1: zero would be a null observer.
+                lastToken += 1
+                handlers[lastToken] = handler
+                return lastToken
+            }
+        }
+
+        func handler(for token: UInt) -> (@Sendable () -> Void)? { lock.withLock { handlers[token] } }
+        func remove(_ token: UInt) -> Bool { lock.withLock { handlers.removeValue(forKey: token) } != nil }
+    }
+}

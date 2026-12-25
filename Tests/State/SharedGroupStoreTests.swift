@@ -86,7 +86,40 @@ import Testing
         #expect(SharedGroupStore.isUsableGroupIdentifier("TEAM.com.baranyaigabor.tunebar"))
     }
 
+    @MainActor @Test func observerHearsCommandsUntilCancelled() async throws {
+        let counter = Counter()
+        let observer = SharedSignalObserver(.commandPosted) { counter.increment() }
+        try store.send(.setMicMuted(true))
+        await eventually { counter.value > 0 }
+
+        observer.cancel()
+        observer.cancel()
+        // Other tests post the same signal, so check this handler is gone rather than the count.
+        #expect(!observer.isActive)
+    }
+
+    @MainActor @Test func releasingAnObserverReleasesItsHandler() async throws {
+        weak var captured: Counter?
+        do {
+            let counter = Counter()
+            captured = counter
+            let observer = SharedSignalObserver(.snapshotChanged) { counter.increment() }
+            #expect(observer.isActive)
+        }
+        #expect(captured == nil)
+        // A late notification must not reach freed memory.
+        SharedSignal.snapshotChanged.post()
+        try await Task.sleep(for: .milliseconds(50))
+    }
+
     private func uuid(_ number: Int) -> UUID {
         UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", number))!
     }
+}
+
+final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var value: Int { lock.withLock { count } }
+    func increment() { lock.withLock { count += 1 } }
 }
