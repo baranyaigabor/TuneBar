@@ -16,9 +16,11 @@ final class PreviewDeviceController: AudioDeviceControlling {
     var outputVolume: Float = 0.6
     var isOutputMuted = false
     var canSetOutputVolume = true
+    var canMuteOutput = true
     var inputGain: Float = 0.7
     var isInputMuted = false
     var canSetInputGain = true
+    var canMuteInput = true
     var priorities = DevicePriorities(outputs: ["airpods", "usb", "speakers"], inputs: ["usb", "mic"])
     var isAutoSwitchEnabled = true
     var micLock = MicLockConfiguration()
@@ -47,11 +49,14 @@ final class PreviewProcessController: ProcessAudioControlling {
     func start() {}
     func stop() { applied = [:] }
     func apply(_ settings: AppAudioSettings, to bundleID: String) { applied[bundleID] = settings }
+    func refreshPermission() {}
+    func retry(_ bundleID: String) { failures[bundleID] = nil }
 }
 
 @MainActor @Observable
 final class PreviewInputMeter: InputMetering {
     var level = InputLevel.silent
+    var status = InputMeterStatus.measuring
     func start() { level = InputLevel(peak: 0.62, rms: 0.4) }
     func stop() { level = .silent }
 }

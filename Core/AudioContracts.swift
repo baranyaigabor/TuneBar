@@ -14,10 +14,13 @@ protocol AudioDeviceControlling: AnyObject {
     var outputVolume: Float { get }
     var isOutputMuted: Bool { get }
     var canSetOutputVolume: Bool { get }
+    /// False for a device with neither a mute nor a volume control.
+    var canMuteOutput: Bool { get }
     /// 0...1
     var inputGain: Float { get }
     var isInputMuted: Bool { get }
     var canSetInputGain: Bool { get }
+    var canMuteInput: Bool { get }
 
     /// Enforced only when a device connects or disconnects, so a manual choice holds until then.
     var priorities: DevicePriorities { get set }
@@ -49,11 +52,16 @@ protocol ProcessAudioControlling: AnyObject {
     /// Neutral settings remove the tap. Settings for an app that is not running apply once it is.
     /// If the target device is missing, audio goes to the default output until it returns.
     func apply(_ settings: AppAudioSettings, to bundleID: String)
+    /// Reads the permission again. macOS does not say when the user changes it in System Settings.
+    func refreshPermission()
+    /// Tries again after a failure.
+    func retry(_ bundleID: String)
 }
 
 @MainActor
 protocol InputMetering: AnyObject {
     var level: InputLevel { get }
+    var status: InputMeterStatus { get }
     /// Called while the popover is visible only, so the mic indicator is not always on.
     func start()
     func stop()
