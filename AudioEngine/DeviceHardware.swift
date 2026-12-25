@@ -106,7 +106,11 @@ final class CoreAudioDeviceHardware: DeviceHardware {
             PropertyListener(.system, AudioProperty(kAudioHardwarePropertyDevices)) { handler(.devicesChanged) },
             PropertyListener(.system, AudioDirection.output.defaultDevice) { handler(.defaultChanged(.output)) },
             PropertyListener(.system, AudioDirection.input.defaultDevice) { handler(.defaultChanged(.input)) },
-            PropertyListener(.system, AudioProperty(kAudioHardwarePropertyServiceRestarted)) { handler(.restarted) }
+            PropertyListener(.system, AudioProperty(kAudioHardwarePropertyServiceRestarted)) { [weak self] in
+                // The new server does not know our listeners.
+                self?.startObserving(handler)
+                handler(.restarted)
+            }
         ]
     }
 
