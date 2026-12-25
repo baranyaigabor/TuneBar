@@ -136,7 +136,11 @@ final class AppState {
         clearActiveProfile { $0.outputUID != nil && $0.outputUID != uid }
     }
 
+    /// While Mic Lock is on, the lock moves to the chosen microphone; otherwise the engine would undo the choice.
     func selectInput(uid: String) {
+        if micLock.isEnabled, micLock.inputUID != uid {
+            setMicLock(MicLockConfiguration(isEnabled: true, inputUID: uid))
+        }
         deviceController.selectInput(uid: uid)
         clearActiveProfile { $0.inputUID != nil && $0.inputUID != uid }
     }

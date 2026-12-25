@@ -2,6 +2,14 @@ import Foundation
 import Testing
 
 @MainActor @Suite struct AppStateTests {
+    @Test func choosingAMicrophoneMovesTheLock() {
+        let state = AppState.preview()
+        state.setMicLock(MicLockConfiguration(isEnabled: true, inputUID: "mic"))
+        state.selectInput(uid: "usb")
+        #expect(state.inputUID == "usb")
+        #expect(state.micLock == MicLockConfiguration(isEnabled: true, inputUID: "usb"))
+    }
+
     private let directory: TemporaryDirectory
     init() throws { directory = try TemporaryDirectory() }
 
