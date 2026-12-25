@@ -11,7 +11,7 @@ protocol CaptureAuthorizing: AnyObject {
 ///
 /// macOS has no public way to ask for its state, and a tap created without it succeeds but delivers
 /// silence, which would mute the app. So this uses the same TCC calls the system frameworks use.
-/// If they ever disappear the status stays `unknown`, no tap is made and every app stays audible.
+/// If they ever disappear the status is `denied`: no tap is made, every app stays audible and the UI says so.
 @MainActor
 final class SystemCaptureAuthorization: CaptureAuthorizing {
     private typealias Preflight = @convention(c) (CFString, CFDictionary?) -> Int32
@@ -28,7 +28,8 @@ final class SystemCaptureAuthorization: CaptureAuthorizing {
     }
 
     var status: CapturePermission {
-        switch preflight?(service, nil) {
+        guard let preflight, requestAccess != nil else { return .denied }
+        return switch preflight(service, nil) {
         case 0: .granted
         case 1: .denied
         default: .unknown

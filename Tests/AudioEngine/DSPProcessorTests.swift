@@ -223,6 +223,27 @@ final class TestBuffers {
         #expect(output[0, 99] == 0.5 && output[0, 100] == 0 && output[1, 511] == 0)
     }
 
+    @Test func parametersMayChangeWhileAnotherThreadRenders() async {
+        let control = DSPControl(.neutral)
+        let rendering = Task.detached {
+            var processor = DSPProcessor(control: control)
+            let input = TestBuffers(layout: [2], frames: 128, fill: 0.9)
+            let output = TestBuffers(layout: [2], frames: 128)
+            var isBounded = true
+            for _ in 0..<5_000 {
+                withExtendedLifetime((control, input, output)) {
+                    processor.render(input: input.list.unsafePointer, output: output.list.unsafeMutablePointer)
+                }
+                isBounded = isBounded && abs(output[0, 127]) <= 1 && abs(output[1, 0]) <= 1
+            }
+            return isBounded
+        }
+        for step in 0..<5_000 {
+            control.update(AppAudioSettings(volume: Float(step % 200) / 100, isMuted: step % 7 == 0, isMono: step % 3 == 0))
+        }
+        #expect(await rendering.value)
+    }
+
     @Test func renderingDoesNotAllocate() {
         let control = DSPControl(AppAudioSettings(volume: 2))
         defer { withExtendedLifetime(control) {} }
