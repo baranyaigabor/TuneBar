@@ -1,0 +1,45 @@
+# Architecture
+
+TuneBar is a menu bar app plus a Control Center extension. It uses Core Audio process taps and installs no driver.
+
+```text
+SwiftUI views ──> AppState ──> AudioDeviceControlling / ProcessAudioControlling / InputMetering ──> Core Audio
+                     │
+                     ├──> stores (app memory, profiles)
+                     └──> SharedGroupStore <──> Control Center extension
+```
+
+## Boundaries
+
+| Contract | File | Provider | Consumer |
+| --- | --- | --- | --- |
+| Value types | `Core/Models.swift` | shared | everyone |
+| Audio engine | `Core/AudioContracts.swift` | `AudioEngine/` | `AppState` |
+| UI state and actions | `App/AppState.swift` | `App/`, `Persistence/` | `UI/` |
+| App and extension | `Persistence/SharedGroupStore.swift` | `Persistence/` | `ControlCenterWidget/` |
+
+Change the contract first, then the code on both sides.
+
+## Rules
+
+- **Real-time code:** the IO callback does not allocate, lock, log, call Objective-C or touch Swift classes with reference counting. It reads parameters from atomics and uses buffers allocated in advance.
+- **Neutral apps are untouched:** a tap exists only for an app whose settings differ from `AppAudioSettings.neutral`.
+- **Teardown order:** stop the device, destroy the IO proc, destroy the aggregate device, destroy the tap.
+- **Identity:** devices are identified by UID and apps by bundle ID. `AudioObjectID` never leaves `AudioEngine/`.
+- **Isolation:** UI, state and engine control are `@MainActor`.
+
+## Platform support
+
+The app runs on macOS 15. `ControlWidget` needs macOS 26, so the extension targets 26 and is ignored on older systems.
+
+The app is not sandboxed; the extension is, as the system requires. They share a team-prefixed App Group.
+
+## Building
+
+`TuneBar.xcodeproj` is generated from `project.yml` with XcodeGen and is not committed. Sources are picked up by folder, so adding a file needs no project change. Put `DEVELOPMENT_TEAM = <your team ID>` in `Config/Local.xcconfig`.
+
+```sh
+xcodegen generate
+xcodebuild -project TuneBar.xcodeproj -scheme TuneBar -derivedDataPath build/DerivedData build
+xcodebuild -project TuneBar.xcodeproj -scheme TuneBar -derivedDataPath build/DerivedData test
+```
