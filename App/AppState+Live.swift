@@ -1,6 +1,12 @@
 extension AppState {
-    /// The composition root. The audio module replaces the preview engine with the real one.
-    static func live() -> AppState { preview() }
+    /// The composition root.
+    static func live() -> AppState {
+        AppState(
+            devices: PreviewDeviceController(),
+            processes: ProcessTapManager(),
+            meter: InputMeterManager()
+        )
+    }
 
     static func preview() -> AppState {
         AppState(
