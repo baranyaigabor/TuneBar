@@ -12,6 +12,16 @@ final class AppMemoryStore {
         var isHidden = false
 
         fileprivate var isWorthKeeping: Bool { isPinned || isHidden || !settings.isNeutral }
+
+        init() {}
+
+        init(from decoder: any Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            name = values.value(.name)
+            settings = values.value(.settings, or: .neutral)
+            isPinned = values.value(.isPinned, or: false)
+            isHidden = values.value(.isHidden, or: false)
+        }
     }
 
     private(set) var entries: [String: Entry] = [:]

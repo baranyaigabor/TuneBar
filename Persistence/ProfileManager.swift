@@ -7,6 +7,18 @@ final class ProfileManager {
     private struct Contents: Codable, Equatable {
         var profiles: [AudioProfile] = []
         var activeProfileID: UUID?
+
+        init() {}
+
+        init(from decoder: any Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            // Unlike a damaged entry, a missing list means this is not a profile file.
+            _ = try values.decode([Ignored].self, forKey: .profiles)
+            profiles = values.elements(.profiles)
+            activeProfileID = values.value(.activeProfileID)
+        }
+
+        private struct Ignored: Decodable { init(from decoder: any Decoder) {} }
     }
 
     private var contents = Contents()
