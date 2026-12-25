@@ -115,10 +115,12 @@ final class AppState {
 
     func selectOutput(uid: String) {
         deviceController.selectOutput(uid: uid)
+        clearActiveProfile { $0.outputUID != nil && $0.outputUID != uid }
     }
 
     func selectInput(uid: String) {
         deviceController.selectInput(uid: uid)
+        clearActiveProfile { $0.inputUID != nil && $0.inputUID != uid }
     }
 
     func setOutputVolume(_ volume: Float) { deviceController.setOutputVolume(volume) }
@@ -129,6 +131,7 @@ final class AppState {
     var micLock: MicLockConfiguration { deviceController.micLock }
     func setMicLock(_ configuration: MicLockConfiguration) {
         applyMicLock(configuration)
+        clearActiveProfile { $0.micLock != configuration }
     }
 
     private func applyMicLock(_ configuration: MicLockConfiguration) {
@@ -207,6 +210,7 @@ final class AppState {
         change(&updated)
         updated = updated.clamped
         applySettings(updated, to: bundleID)
+        clearActiveProfile { profile in profile.apps[bundleID].map { $0 != updated } ?? false }
     }
 
     private func applySettings(_ settings: AppAudioSettings, to bundleID: String) {
@@ -250,19 +254,67 @@ final class AppState {
 
     // MARK: Profiles
 
-    private(set) var profiles: [AudioProfile] = []
+    var profiles: [AudioProfile] { stores.profiles.profiles }
     /// Cleared when the user changes something the active profile stores.
-    private(set) var activeProfileID: UUID?
+    /// Auto-switch and changes made outside TuneBar do not clear it.
+    var activeProfileID: UUID? { stores.profiles.activeProfileID }
 
-    func activateProfile(id: UUID) { activeProfileID = id }
-    /// Saves the current setup as a new profile.
-    func createProfile(name: String, symbolName: String) {
-        profiles.append(AudioProfile(name: name, symbolName: symbolName))
+    /// Applies what the profile stores and leaves everything else alone: apps it does not mention keep
+    /// their settings, and a disconnected device is skipped.
+    func activateProfile(id: UUID) {
+        guard let profile = stores.profiles.profile(id: id) else { return }
+        // First, so the engine does not hold the old microphone against the profile's input.
+        applyMicLock(profile.micLock)
+        if let uid = profile.outputUID, outputs.contains(where: { $0.uid == uid }) {
+            deviceController.selectOutput(uid: uid)
+        }
+        if let uid = profile.inputUID, inputs.contains(where: { $0.uid == uid }) {
+            deviceController.selectInput(uid: uid)
+        }
+        for (bundleID, settings) in profile.apps { applySettings(settings.clamped, to: bundleID) }
+        stores.profiles.activeProfileID = id
     }
-    /// Overwrites a profile with the current setup.
-    func captureProfile(id: UUID) {}
-    func renameProfile(id: UUID, name: String, symbolName: String) {}
-    func deleteProfile(id: UUID) { profiles.removeAll { $0.id == id } }
+
+    /// Saves the current setup as a new profile, which becomes the active one.
+    func createProfile(name: String, symbolName: String) {
+        let profile = capturingSetup(in: AudioProfile(name: name, symbolName: symbolName))
+        stores.profiles.add(profile)
+        stores.profiles.activeProfileID = profile.id
+    }
+
+    /// Overwrites a profile with the current setup and makes it the active one.
+    func captureProfile(id: UUID) {
+        guard let profile = stores.profiles.profile(id: id) else { return }
+        stores.profiles.replace(capturingSetup(in: profile))
+        stores.profiles.activeProfileID = id
+    }
+
+    func renameProfile(id: UUID, name: String, symbolName: String) {
+        guard var profile = stores.profiles.profile(id: id) else { return }
+        profile.name = name
+        profile.symbolName = symbolName
+        stores.profiles.replace(profile)
+    }
+
+    func deleteProfile(id: UUID) { stores.profiles.delete(id: id) }
+
+    /// Stores the apps the user can see or has adjusted: playing, pinned, or with settings of their own.
+    /// Neutral ones count too, so the profile can bring them back to neutral.
+    private func capturingSetup(in profile: AudioProfile) -> AudioProfile {
+        let adjusted = stores.memory.entries.filter { $0.value.isPinned || !$0.value.settings.isNeutral }.keys
+        let playing = processController.apps.filter(\.isPlaying).map(\.bundleID)
+        var profile = profile
+        profile.outputUID = outputUID
+        profile.inputUID = inputUID
+        profile.micLock = micLock
+        profile.apps = Set(playing).union(adjusted).reduce(into: [:]) { $0[$1] = appSettings(for: $1) }
+        return profile
+    }
+
+    private func clearActiveProfile(if differs: (AudioProfile) -> Bool) {
+        guard let profile = stores.profiles.activeProfile, differs(profile) else { return }
+        stores.profiles.activeProfileID = nil
+    }
 
     // MARK: General
 
