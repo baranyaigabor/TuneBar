@@ -26,6 +26,8 @@ import Testing
         #expect(DevicePolicy.lockedInput(.init(isEnabled: true), among: connected) == "mic")
         #expect(DevicePolicy.lockedInput(.init(isEnabled: true, inputUID: "usb"), among: [headset, mic]) == "mic")
         #expect(DevicePolicy.lockedInput(.init(isEnabled: true), among: [headset]) == nil)
+        // A Mac without a built-in microphone.
+        #expect(DevicePolicy.lockedInput(.init(isEnabled: true), among: [headset, usb]) == "usb")
     }
 
     @Test func channelVolumesKeepTheirBalance() {
