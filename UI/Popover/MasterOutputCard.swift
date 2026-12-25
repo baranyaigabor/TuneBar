@@ -24,6 +24,8 @@ struct MasterOutputCard: View {
                     isDimmed: state.isOutputMuted
                 ) { state.setOutputVolume($0) }
                 .disabled(!state.canSetOutputVolume)
+                // Ends a drag when the device changes; its volume must not carry over to the new one.
+                .id(state.outputUID)
                 MuteButton(
                     name: "Output",
                     symbolName: "speaker.slash.fill",
@@ -31,7 +33,7 @@ struct MasterOutputCard: View {
                 ) { state.setOutputMuted(!state.isOutputMuted) }
                 .disabled(!state.canMuteOutput)
             }
-            if !state.canSetOutputVolume {
+            if state.outputUID != nil, !state.canSetOutputVolume {
                 Text("Use the controls on this device to change its volume.")
                     .font(.metadata)
                     .foregroundStyle(.secondary)

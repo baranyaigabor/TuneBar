@@ -18,6 +18,9 @@ struct CapsuleSlider: View {
     /// those reports during a drag would make the knob jump.
     @State private var dragValue: Float?
     @State private var grabOffset = 0.0
+    @State private var scrollTarget = ScrollTarget()
+    /// Resets by itself when the system cancels a drag, which never reaches `onEnded`.
+    @GestureState private var isDragging = false
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
@@ -32,7 +35,12 @@ struct CapsuleSlider: View {
                 .contentShape(Capsule())
                 .gesture(drag(track))
                 .overlay {
-                    ScrollCatcher(isEnabled: isEnabled) { change(to: value + $0 * (scale.range.upperBound - scale.range.lowerBound)) }
+                    ScrollCatcher(isEnabled: isEnabled) { share in
+                        let change = share * (scale.range.upperBound - scale.range.lowerBound)
+                        self.change(to: scrollTarget.moved(
+                            by: change, from: value, in: scale, at: ProcessInfo.processInfo.systemUptime
+                        ))
+                    }
                 }
         }
         .frame(height: height)
@@ -40,6 +48,8 @@ struct CapsuleSlider: View {
         .contentShape(.focusEffect, Capsule())
         .focusable(isEnabled, interactions: .activate)
         .onKeyPress(keys: [.leftArrow, .downArrow, .rightArrow, .upArrow, .home, .end], phases: [.down, .repeat], action: handleKey)
+        .onChange(of: isDragging) { if !isDragging { dragValue = nil } }
+        .onChange(of: isEnabled) { dragValue = nil }
         .animation(dragValue == nil && !reduceMotion ? .tuneBar : nil, value: value)
         .accessibilityRepresentation {
             Slider(
@@ -61,7 +71,7 @@ struct CapsuleSlider: View {
                 .fill(fillColor)
                 .frame(width: fill.width)
                 .offset(x: fill.start)
-                .opacity(isDimmed ? 0.45 : 1)
+                .opacity(isDimmed && colorScheme == .dark ? 0.45 : 1)
             if let snapPoint = scale.snapPoint { tick(track, at: snapPoint, knobCenter: center) }
             Circle()
                 .fill(.white)
@@ -109,13 +119,16 @@ struct CapsuleSlider: View {
 
     /// White up to 100%, then through yellow to orange as the boost grows.
     private var fillColor: Color {
-        Color.white.mix(with: .yellow, by: min(boost * 4, 1)).mix(with: .orange, by: boost)
+        // Faded white disappears on a light card.
+        if isDimmed, colorScheme == .light { return Color(white: 0.62) }
+        return Color.white.mix(with: .yellow, by: min(boost * 4, 1)).mix(with: .orange, by: boost)
     }
 
     // MARK: Input
 
     private func drag(_ track: SliderTrack) -> some Gesture {
         DragGesture(minimumDistance: 0)
+            .updating($isDragging) { _, isDragging, _ in isDragging = true }
             .onChanged { gesture in
                 if dragValue == nil {
                     grabOffset = track.grabOffset(at: gesture.startLocation.x, fraction: scale.fraction(of: value))
