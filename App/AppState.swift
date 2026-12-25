@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 
 /// The single source of truth for the UI. Views read these properties and call these methods;
 /// they never talk to the audio engine or the stores directly.
@@ -16,6 +17,9 @@ final class AppState {
     @ObservationIgnored private var isRunning = false
     /// Counts starts, so a change reported from before a restart is ignored.
     @ObservationIgnored private var session = 0
+    @ObservationIgnored private var commandObserver: SharedSignalObserver?
+    @ObservationIgnored private var publishedSnapshot: SharedSnapshot?
+    private let logger = Logger(subsystem: "com.baranyaigabor.tunebar", category: "state")
 
     /// The default stores are in memory, so previews and tests cannot reach the user's data.
     /// The running app passes `.live()`.
@@ -47,12 +51,23 @@ final class AppState {
         }
         updateAppNames()
 
+        // Listen before reading, so a command sent in between is not missed.
+        if stores.shared != nil {
+            commandObserver = SharedSignalObserver(.commandPosted) { [weak self] in
+                Task { @MainActor in self?.runWaitingCommands() }
+            }
+        }
+        runWaitingCommands()
+        publishSnapshot()
         observeChanges(in: session)
     }
 
     /// Saves everything and gives the audio back to the system. Call before the app quits.
     func stop() {
+        if isRunning { publishSnapshot() }
         isRunning = false
+        commandObserver?.cancel()
+        commandObserver = nil
         stores.flush()
 
         inputMeter.stop()
@@ -78,6 +93,7 @@ final class AppState {
         withObservationTracking {
             _ = deviceController.devices
             _ = processController.apps
+            _ = currentSnapshot
         } onChange: { [weak self] in
             // Called before the value changes, so read it in the next turn.
             Task { @MainActor in self?.handleChanges(in: session) }
@@ -89,6 +105,7 @@ final class AppState {
         observeChanges(in: session)
         registerDevices()
         updateAppNames()
+        publishSnapshot()
     }
 
     // MARK: Devices
@@ -314,6 +331,48 @@ final class AppState {
     private func clearActiveProfile(if differs: (AudioProfile) -> Bool) {
         guard let profile = stores.profiles.activeProfile, differs(profile) else { return }
         stores.profiles.activeProfileID = nil
+    }
+
+    // MARK: Control Center
+
+    private var currentSnapshot: SharedSnapshot {
+        SharedSnapshot(
+            isMicMuted: isInputMuted,
+            isMicLockEnabled: micLock.isEnabled,
+            profiles: profiles.map { SharedProfile(id: $0.id, name: $0.name, symbolName: $0.symbolName) },
+            activeProfileID: activeProfileID
+        )
+    }
+
+    private func publishSnapshot(always: Bool = false) {
+        guard let shared = stores.shared else { return }
+        let snapshot = currentSnapshot
+        guard always || snapshot != publishedSnapshot else { return }
+        do {
+            try shared.saveSnapshot(snapshot)
+            publishedSnapshot = snapshot
+            stores.reloadControls()
+        } catch {
+            logger.error("Cannot publish the Control Center snapshot: \(error)")
+        }
+    }
+
+    private func runWaitingCommands() {
+        guard isRunning, let commands = stores.shared?.drainCommands(), !commands.isEmpty else { return }
+        for command in commands {
+            switch command {
+            case .setMicMuted(let isMuted):
+                setInputMuted(isMuted)
+            case .setMicLock(let isEnabled):
+                var configuration = micLock
+                configuration.isEnabled = isEnabled
+                setMicLock(configuration)
+            case .switchProfile(let id):
+                activateProfile(id: id)
+            }
+        }
+        // A control shows the requested state at once. If nothing changed, it must go back to the real one.
+        publishSnapshot(always: true)
     }
 
     // MARK: General
