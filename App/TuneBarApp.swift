@@ -2,13 +2,50 @@ import SwiftUI
 
 @main
 struct TuneBarApp: App {
-    @State private var state = AppState.live()
+    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
 
     var body: some Scene {
-        MenuBarExtra("TuneBar", systemImage: "slider.horizontal.3") {
-            Text("TuneBar")
+        MenuBarExtra {
+            PopoverRoot(state: delegate.state, input: delegate.statusItemInput)
+        } label: {
+            MenuBarLabel(state: delegate.state)
         }
         .menuBarExtraStyle(.window)
-        Settings { Text("TuneBar") }
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                OpenSettingsButton().keyboardShortcut(",")
+            }
+        }
+
+        Settings {
+            SettingsView().environment(delegate.state)
+        }
+    }
+}
+
+private struct PopoverRoot: View {
+    let state: AppState
+    let input: StatusItemInput
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ControlCenterPopover()
+            .environment(state)
+            .background(WindowVisibilityReader { isVisible in
+                if isVisible, input.isOptionClickOpeningPopover() {
+                    dismiss()
+                } else {
+                    state.setPopoverVisible(isVisible)
+                }
+            })
+    }
+}
+
+private struct MenuBarLabel: View {
+    let state: AppState
+
+    var body: some View {
+        Image(nsImage: state.isInputMuted ? MenuBarIcon.microphoneMuted : MenuBarIcon.normal)
+            .accessibilityLabel(state.isInputMuted ? "TuneBar, microphone muted" : "TuneBar")
     }
 }
