@@ -28,6 +28,38 @@ struct SetMicLockIntent: SetValueIntent {
     }
 }
 
+// MARK: Profiles
+
+struct ProfileEntity: AppEntity {
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Profile"
+    static let defaultQuery = ProfileQuery()
+
+    let id: UUID
+    let name: String
+    let symbolName: String
+
+    init(_ profile: SharedProfile) {
+        id = profile.id
+        name = profile.name
+        symbolName = profile.symbolName
+    }
+
+    var displayRepresentation: DisplayRepresentation {
+        DisplayRepresentation(title: "\(name)", image: .init(systemName: symbolName))
+    }
+}
+
+struct ProfileQuery: EntityQuery {
+    /// Deleted profiles are left out, which clears them from a control's configuration.
+    func entities(for identifiers: [UUID]) async throws -> [ProfileEntity] {
+        try await suggestedEntities().filter { identifiers.contains($0.id) }
+    }
+
+    func suggestedEntities() async throws -> [ProfileEntity] {
+        SharedGroupStore().loadSnapshot().profiles.map(ProfileEntity.init)
+    }
+}
+
 // MARK: Delivery
 
 enum ControlError: Error, CustomLocalizedStringResourceConvertible {
