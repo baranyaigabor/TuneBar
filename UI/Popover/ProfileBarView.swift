@@ -42,6 +42,9 @@ struct ProfileBarView: View {
                         Label(profile.name, systemImage: profile.symbolName).lineLimit(1)
                     }
                     .buttonStyle(ProfileChipStyle(isActive: isActive))
+                    .opacity(profile.isEmpty ? 0.6 : 1)
+                    .help(profile.isEmpty ? "Not set up yet. Click to save the current setup in \(profile.name)." : "")
+                    .accessibilityHint(profile.isEmpty ? "Not set up yet. Saves the current setup." : "")
                     .accessibilityAddTraits(isActive ? .isSelected : [])
                     .contextMenu {
                         Button("Update with Current Setup") { state.captureProfile(id: profile.id) }
