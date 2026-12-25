@@ -163,3 +163,27 @@ enum OwnedAggregate {
         uid.hasPrefix(uidPrefix) || uid.hasPrefix("CADefaultDeviceAggregate")
     }
 }
+
+extension AudioObjectID {
+    /// The transport of an audio device.
+    var transport: AudioTransport {
+        AudioTransport(coreAudio: read(AudioProperty(kAudioDevicePropertyTransportType), initial: UInt32(0)) ?? 0)
+    }
+}
+
+extension AudioTransport {
+    init(coreAudio type: UInt32) {
+        self = switch type {
+        case kAudioDeviceTransportTypeBuiltIn: .builtIn
+        case kAudioDeviceTransportTypeUSB: .usb
+        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE: .bluetooth
+        case kAudioDeviceTransportTypeHDMI: .hdmi
+        case kAudioDeviceTransportTypeDisplayPort: .displayPort
+        case kAudioDeviceTransportTypeAirPlay: .airPlay
+        case kAudioDeviceTransportTypeThunderbolt: .thunderbolt
+        case kAudioDeviceTransportTypeVirtual: .virtual
+        case kAudioDeviceTransportTypeAggregate, kAudioDeviceTransportTypeAutoAggregate: .aggregate
+        default: .other
+        }
+    }
+}
