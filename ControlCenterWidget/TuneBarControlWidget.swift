@@ -7,6 +7,7 @@ struct TuneBarControlBundle: WidgetBundle {
     var body: some Widget {
         MicMuteControl()
         MicLockControl()
+        ProfileControl()
     }
 }
 
@@ -45,5 +46,81 @@ struct MicLockControl: ControlWidget {
     struct Provider: ControlValueProvider {
         let previewValue = false
         func currentValue() async throws -> Bool { SharedGroupStore().loadSnapshot().isMicLockEnabled }
+    }
+}
+
+// MARK: Profiles
+
+struct ProfileControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        AppIntentControlConfiguration(kind: SharedControlKind.profile, provider: Provider()) { state in
+            ControlWidgetButton(action: SwitchProfileIntent(profile: state.profile)) {
+                Label(state.title, systemImage: state.symbolName)
+                    .controlWidgetActionHint("Switch Profile")
+            } actionLabel: { isSwitching in
+                if isSwitching {
+                    Text("Switching…")
+                } else if let status = state.status {
+                    Text(status)
+                }
+            }
+            .disabled(state.profile == nil)
+        }
+        .displayName("Switch Profile")
+        .description("Switch to a TuneBar profile.")
+        .promptsForUserConfiguration()
+    }
+
+    enum State {
+        case notChosen
+        /// Chosen earlier, but no longer in the snapshot.
+        case deleted
+        case ready(ProfileEntity, isActive: Bool)
+
+        /// Looks the profile up again, because the configuration may hold an old name or symbol.
+        init(chosen: ProfileEntity?, in snapshot: SharedSnapshot) {
+            guard let chosen else { self = .notChosen; return }
+            guard let profile = snapshot.profiles.first(where: { $0.id == chosen.id }) else { self = .deleted; return }
+            self = .ready(ProfileEntity(profile), isActive: snapshot.activeProfileID == profile.id)
+        }
+
+        var profile: ProfileEntity? {
+            if case .ready(let profile, _) = self { profile } else { nil }
+        }
+
+        var title: String {
+            switch self {
+            case .notChosen: String(localized: "Choose Profile")
+            case .deleted: String(localized: "Profile Deleted")
+            case .ready(let profile, _): profile.name
+            }
+        }
+
+        var symbolName: String {
+            switch self {
+            case .notChosen: "slider.horizontal.3"
+            case .deleted: "exclamationmark.triangle.fill"
+            case .ready(let profile, _): profile.symbolName
+            }
+        }
+
+        var status: LocalizedStringResource? {
+            switch self {
+            case .notChosen, .deleted: "Edit to choose"
+            case .ready(_, let isActive): isActive ? "Active" : nil
+            }
+        }
+    }
+
+    struct Provider: AppIntentControlValueProvider {
+        /// The gallery shows this before a profile is chosen, so it uses an example.
+        func previewValue(configuration: SelectProfileIntent) -> State {
+            let example = SharedProfile(id: UUID(), name: String(localized: "Work"), symbolName: "briefcase.fill")
+            return .ready(configuration.profile ?? ProfileEntity(example), isActive: false)
+        }
+
+        func currentValue(configuration: SelectProfileIntent) async throws -> State {
+            State(chosen: configuration.profile, in: SharedGroupStore().loadSnapshot())
+        }
     }
 }

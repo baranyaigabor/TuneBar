@@ -60,13 +60,43 @@ struct ProfileQuery: EntityQuery {
     }
 }
 
+/// The configuration of one profile control.
+struct SelectProfileIntent: ControlConfigurationIntent {
+    static let title: LocalizedStringResource = "Choose Profile"
+    static let description: IntentDescription? = "Choose the profile this control switches to."
+    static let isDiscoverable = false
+
+    @Parameter(title: "Profile") var profile: ProfileEntity?
+}
+
+struct SwitchProfileIntent: AppIntent {
+    static let title: LocalizedStringResource = "Switch Profile"
+    static let isDiscoverable = false
+
+    @Parameter(title: "Profile") var profile: ProfileEntity?
+
+    init() {}
+    init(profile: ProfileEntity?) { self.profile = profile }
+
+    func perform() async throws -> some IntentResult {
+        // The profile may have been deleted since the control was drawn.
+        guard let id = profile?.id, SharedGroupStore().loadSnapshot().profiles.contains(where: { $0.id == id }) else {
+            throw ControlError.profileUnavailable
+        }
+        try await CommandDelivery.deliver(.switchProfile(id)) { $0.activeProfileID == id }
+        return .result()
+    }
+}
+
 // MARK: Delivery
 
 enum ControlError: Error, CustomLocalizedStringResourceConvertible {
+    case profileUnavailable
     case appUnavailable
 
     var localizedStringResource: LocalizedStringResource {
         switch self {
+        case .profileUnavailable: "This profile no longer exists."
         case .appUnavailable: "TuneBar could not be opened."
         }
     }
