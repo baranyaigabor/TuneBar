@@ -6,6 +6,7 @@ import WidgetKit
 struct TuneBarControlBundle: WidgetBundle {
     var body: some Widget {
         MicMuteControl()
+        MicLockControl()
     }
 }
 
@@ -26,5 +27,23 @@ struct MicMuteControl: ControlWidget {
     struct Provider: ControlValueProvider {
         let previewValue = false
         func currentValue() async throws -> Bool { SharedGroupStore().loadSnapshot().isMicMuted }
+    }
+}
+
+struct MicLockControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: SharedControlKind.micLock, provider: Provider()) { isLocked in
+            ControlWidgetToggle("Mic Lock", isOn: isLocked, action: SetMicLockIntent()) { isOn in
+                Label(isOn ? "On" : "Off", systemImage: isOn ? "lock.fill" : "lock.open.fill")
+                    .controlWidgetActionHint(isOn ? "Turn Off Mic Lock" : "Turn On Mic Lock")
+            }
+        }
+        .displayName("Mic Lock")
+        .description("Keep your chosen microphone when a Bluetooth device connects.")
+    }
+
+    struct Provider: ControlValueProvider {
+        let previewValue = false
+        func currentValue() async throws -> Bool { SharedGroupStore().loadSnapshot().isMicLockEnabled }
     }
 }

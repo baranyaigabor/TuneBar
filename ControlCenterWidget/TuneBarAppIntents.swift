@@ -16,6 +16,18 @@ struct SetMicMutedIntent: SetValueIntent {
     }
 }
 
+struct SetMicLockIntent: SetValueIntent {
+    static let title: LocalizedStringResource = "Mic Lock"
+    static let isDiscoverable = false
+
+    @Parameter(title: "Locked") var value: Bool
+
+    func perform() async throws -> some IntentResult {
+        try await CommandDelivery.deliver(.setMicLock(value)) { [value] in $0.isMicLockEnabled == value }
+        return .result()
+    }
+}
+
 // MARK: Delivery
 
 enum ControlError: Error, CustomLocalizedStringResourceConvertible {
