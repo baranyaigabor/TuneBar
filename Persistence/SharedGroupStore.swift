@@ -35,17 +35,165 @@ enum SharedControlKind {
     static let micMute = "com.baranyaigabor.tunebar.controls.mic-mute"
     static let micLock = "com.baranyaigabor.tunebar.controls.mic-lock"
     static let profile = "com.baranyaigabor.tunebar.controls.profile"
+    static let all = [micMute, micLock, profile]
 }
 
-/// Skeleton: signatures are the contract, bodies belong to the persistence module.
+/// Files in the App Group container: one snapshot, and one file per command.
+///
+/// Every write is atomic and each command has its own file, so the app and the extension never
+/// overwrite each other and a reader never sees half a file.
 struct SharedGroupStore: Sendable {
-    /// `nil` directory means the App Group container; tests pass a temporary directory.
-    init(directory: URL? = nil) {}
+    enum StoreError: Error {
+        /// The App Group is missing from Info.plist or has no team prefix (unsigned build).
+        case containerUnavailable
+    }
 
-    func loadSnapshot() -> SharedSnapshot { SharedSnapshot() }
-    func saveSnapshot(_ snapshot: SharedSnapshot) throws {}
+    /// Older commands are dropped, so a mute tapped while TuneBar was closed does not fire at the next launch.
+    static let commandLifetime: TimeInterval = 180
+
+    private let directory: URL?
+
+    /// `nil` directory means the App Group container; tests pass a temporary directory.
+    init(directory: URL? = nil) {
+        self.directory = directory ?? Self.appGroupDirectory
+    }
+
+    /// Returns an empty snapshot if none was published yet or the file is malformed.
+    func loadSnapshot() -> SharedSnapshot {
+        guard let directory,
+              let data = try? Data(contentsOf: Self.snapshotURL(in: directory)),
+              let snapshot = try? JSONDecoder().decode(SharedSnapshot.self, from: data)
+        else { return SharedSnapshot() }
+        return snapshot
+    }
+
+    /// Stores the snapshot, then posts `SharedSignal.snapshotChanged`.
+    func saveSnapshot(_ snapshot: SharedSnapshot) throws {
+        guard let directory else { throw StoreError.containerUnavailable }
+        try write(snapshot, to: Self.snapshotURL(in: directory))
+        SharedSignal.snapshotChanged.post()
+    }
+
     /// Stores the command, then posts `SharedSignal.commandPosted`.
-    func send(_ command: SharedCommand) throws {}
-    /// Returns waiting commands oldest first and removes them.
-    func drainCommands() -> [SharedCommand] { [] }
+    func send(_ command: SharedCommand, at date: Date = Date()) throws {
+        guard let directory else { throw StoreError.containerUnavailable }
+        let url = Self.commandsURL(in: directory).appendingPathComponent("\(UUID().uuidString).json")
+        try write(QueuedCommand(createdAt: date, command: command), to: url)
+        SharedSignal.commandPosted.post()
+    }
+
+    /// Returns waiting commands oldest first and removes them. Malformed and expired files are removed too.
+    func drainCommands(now: Date = Date()) -> [SharedCommand] {
+        guard let directory else { return [] }
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: Self.commandsURL(in: directory), includingPropertiesForKeys: nil
+        )) ?? []
+
+        return files
+            .filter { $0.pathExtension == "json" }
+            .compactMap { url -> QueuedCommand? in
+                guard let data = try? Data(contentsOf: url) else { return nil }
+                // A file that cannot be removed would run again on every drain, so skip it.
+                guard (try? FileManager.default.removeItem(at: url)) != nil else { return nil }
+                return try? JSONDecoder().decode(QueuedCommand.self, from: data)
+            }
+            // A date in the future means the clock was changed; its real age is unknown.
+            .filter { abs(now.timeIntervalSince($0.createdAt)) <= Self.commandLifetime }
+            .sorted { $0.createdAt < $1.createdAt }
+            .map(\.command)
+    }
+
+    private struct QueuedCommand: Codable {
+        var createdAt: Date
+        var command: SharedCommand
+    }
+
+    private func write(_ value: some Encodable, to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(value).write(to: url, options: .atomic)
+    }
+
+    private static func snapshotURL(in directory: URL) -> URL { directory.appendingPathComponent("snapshot.json") }
+    private static func commandsURL(in directory: URL) -> URL { directory.appendingPathComponent("Commands") }
+
+    // MARK: App Group
+
+    static let appGroupDirectory: URL? = {
+        let identifier = Bundle.main.object(forInfoDictionaryKey: "TuneBarAppGroup") as? String
+        guard let identifier, isUsableGroupIdentifier(identifier) else { return nil }
+        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: identifier)
+    }()
+
+    /// Without a signing team the prefix is empty, and macOS would ask the user about another app's data.
+    static func isUsableGroupIdentifier(_ identifier: String?) -> Bool {
+        guard let identifier else { return false }
+        return !identifier.isEmpty && !identifier.hasPrefix(".")
+    }
+}
+
+extension SharedSignal {
+    /// Tells the other process to read the store. Darwin notifications cross the sandbox.
+    func post() {
+        CFNotificationCenterPostNotification(
+            CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(rawValue as CFString), nil, nil, true
+        )
+    }
+}
+
+/// Calls `handler` on the main run loop each time the signal is posted, until cancelled or released.
+///
+/// The notification center gets a number instead of a pointer to this object. A notification that is
+/// already on its way when the observer goes away finds no handler, rather than freed memory.
+final class SharedSignalObserver: Sendable {
+    private let token: UInt
+    private let signal: SharedSignal
+
+    init(_ signal: SharedSignal, handler: @escaping @Sendable () -> Void) {
+        self.signal = signal
+        token = Handlers.shared.add(handler)
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            UnsafeRawPointer(bitPattern: token),
+            { _, observer, _, _, _ in Handlers.shared.handler(for: UInt(bitPattern: observer))?() },
+            signal.rawValue as CFString,
+            nil,
+            .deliverImmediately
+        )
+    }
+
+    deinit { cancel() }
+
+    var isActive: Bool { Handlers.shared.handler(for: token) != nil }
+
+    /// Safe to call more than once and from any thread.
+    func cancel() {
+        guard Handlers.shared.remove(token) else { return }
+        CFNotificationCenterRemoveObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            UnsafeRawPointer(bitPattern: token),
+            CFNotificationName(signal.rawValue as CFString),
+            nil
+        )
+    }
+
+    /// `@unchecked` because the lock guards all mutable state.
+    private final class Handlers: @unchecked Sendable {
+        static let shared = Handlers()
+
+        private let lock = NSLock()
+        private var handlers: [UInt: @Sendable () -> Void] = [:]
+        private var lastToken: UInt = 0
+
+        func add(_ handler: @escaping @Sendable () -> Void) -> UInt {
+            lock.withLock {
+                // Starts at 1: zero would be a null observer.
+                lastToken += 1
+                handlers[lastToken] = handler
+                return lastToken
+            }
+        }
+
+        func handler(for token: UInt) -> (@Sendable () -> Void)? { lock.withLock { handlers[token] } }
+        func remove(_ token: UInt) -> Bool { lock.withLock { handlers.removeValue(forKey: token) } != nil }
+    }
 }
