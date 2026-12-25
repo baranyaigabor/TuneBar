@@ -29,18 +29,34 @@ final class AudioDeviceManager: AudioDeviceControlling {
     @ObservationIgnored private var limiters: [AudioDirection: CorrectionLimiter] = [:]
     @ObservationIgnored private var delayedCorrections: [AudioDirection: Task<Void, Never>] = [:]
     /// Volumes to restore, for devices muted by turning their volume to zero.
-    @ObservationIgnored private var volumesBeforeMute: [AudioDirection: [String: Float]] = [:]
+    @ObservationIgnored private var volumesBeforeMute: MutedVolumeStore.Volumes = [:] {
+        didSet { if volumesBeforeMute != oldValue { mutedVolumes.save(volumesBeforeMute) } }
+    }
+    @ObservationIgnored private let mutedVolumes: MutedVolumeStore
+    /// What a device just muted through its volume may still report until its driver catches up.
+    @ObservationIgnored private var lateReadings: [AudioDirection: LateReading] = [:]
+    /// The muted input went away and nothing has replaced it yet.
+    @ObservationIgnored private var isMuteWaitingForInput = false
 
-    convenience init() { self.init(hardware: CoreAudioDeviceHardware()) }
+    private struct LateReading {
+        static let window: Duration = .milliseconds(500)
+        var uid: String
+        var volume: Float
+        var until: ContinuousClock.Instant
+    }
 
-    init(hardware: any DeviceHardware, settleTime: Duration = .seconds(2)) {
+    convenience init() { self.init(hardware: CoreAudioDeviceHardware(), mutedVolumes: .userDefaults()) }
+
+    init(hardware: any DeviceHardware, settleTime: Duration = .seconds(2), mutedVolumes: MutedVolumeStore? = nil) {
         self.hardware = hardware
         self.settleTime = settleTime
+        self.mutedVolumes = mutedVolumes ?? .inMemory()
     }
 
     func start() {
         guard !isRunning else { return }
         isRunning = true
+        volumesBeforeMute = mutedVolumes.load()
         hardware.startObserving { [weak self] event in self?.handle(event) }
         devices = hardware.devices()
         for direction in AudioDirection.allCases { refreshDefault(direction, force: true) }
@@ -54,6 +70,19 @@ final class AudioDeviceManager: AudioDeviceControlling {
         delayedCorrections.values.forEach { $0.cancel() }
         delayedCorrections = [:]
         settlingUntil = [:]
+        isMuteWaitingForInput = false
+        restoreMutedVolumes()
+    }
+
+    /// Without TuneBar nothing would know that a zero volume means muted, so the real one comes back.
+    private func restoreMutedVolumes() {
+        let connected = Set(devices.map(\.uid))
+        for (direction, volumes) in volumesBeforeMute {
+            for (uid, volume) in volumes where connected.contains(uid) {
+                if hardware.volume(of: uid, direction) ?? 1 <= 0.001 { hardware.setVolume(volume, of: uid, direction) }
+                volumesBeforeMute[direction]?[uid] = nil
+            }
+        }
     }
 
     // MARK: Choosing devices
@@ -68,28 +97,40 @@ final class AudioDeviceManager: AudioDeviceControlling {
 
     private func select(_ uid: String, _ direction: AudioDirection) {
         settlingUntil[direction] = nil
+        if direction == .input, isInputMuted { applyMute(true, to: uid, .input) }
         hardware.setDefault(uid, direction)
         refreshDefault(direction)
     }
 
     private func handle(_ event: DeviceHardwareEvent) {
         guard isRunning else { return }
+        let input = defaultInputUID
+        let wasMuted = isInputMuted || isMuteWaitingForInput
+        respond(to: event, isMuted: wasMuted)
+
+        // A muted microphone stays muted when another one takes its place, whoever made the switch.
+        guard wasMuted, defaultInputUID != input else { return }
+        isMuteWaitingForInput = defaultInputUID == nil
+        if defaultInputUID != nil, !isInputMuted { setMuted(true, .input) }
+    }
+
+    private func respond(to event: DeviceHardwareEvent, isMuted: Bool) {
         switch event {
         case .devicesChanged:
-            refreshDevices()
+            refreshDevices(isMuted: isMuted)
         case .defaultChanged(let direction):
             refreshDefault(direction)
-            enforce(direction)
+            enforce(direction, isMuted: isMuted)
         case .controlsChanged(let direction):
             refreshControls(direction, isSameDevice: true)
         case .restarted:
-            refreshDevices()
+            refreshDevices(isMuted: isMuted)
             for direction in AudioDirection.allCases { refreshDefault(direction, force: true) }
-            enforce(.input)
+            enforce(.input, isMuted: isMuted)
         }
     }
 
-    private func refreshDevices() {
+    private func refreshDevices(isMuted: Bool) {
         let previous = devices
         let current = hardware.devices()
         guard current != previous else { return }
@@ -100,7 +141,7 @@ final class AudioDeviceManager: AudioDeviceControlling {
             let after = Set(current.filter(direction.matches).map(\.uid))
             if before != after { settlingUntil[direction] = .now + settleTime }
             refreshDefault(direction)
-            enforce(direction)
+            enforce(direction, isMuted: isMuted)
         }
     }
 
@@ -112,12 +153,14 @@ final class AudioDeviceManager: AudioDeviceControlling {
     }
 
     /// Our own change comes back as an event too; by then the device already is the desired one.
-    private func enforce(_ direction: AudioDirection) {
+    /// - Parameter isMuted: Mutes a new input before it becomes the default, so it is never live in between.
+    private func enforce(_ direction: AudioDirection, isMuted: Bool? = nil) {
         guard isRunning, let wanted = desired(direction), wanted != defaultUID(direction) else { return }
         guard limiters[direction, default: CorrectionLimiter()].allow() else {
             correctLater(direction)
             return
         }
+        if direction == .input, isMuted ?? isInputMuted { applyMute(true, to: wanted, .input) }
         hardware.setDefault(wanted, direction)
         refreshDefault(direction)
     }
@@ -174,20 +217,42 @@ final class AudioDeviceManager: AudioDeviceControlling {
 
     private func setMuted(_ muted: Bool, _ direction: AudioDirection) {
         guard let uid = defaultUID(direction) else { return }
+        applyMute(muted, to: uid, direction)
+        refreshControls(direction, isSameDevice: true)
+    }
+
+    private func applyMute(_ muted: Bool, to uid: String, _ direction: AudioDirection) {
         if hardware.isMuted(uid, direction) != nil {
             hardware.setMuted(muted, uid, direction)
         } else if hardware.canSetVolume(of: uid, direction) {
             let saved = volumesBeforeMute[direction]?[uid]
             if muted, saved == nil {
                 let volume = hardware.volume(of: uid, direction) ?? 1
-                hardware.setVolume(0, of: uid, direction)
+                // Remembered first: if TuneBar dies in between, the next launch can still undo it.
                 volumesBeforeMute[direction, default: [:]][uid] = volume
+                expectLateReading(of: volume, from: uid, direction)
+                hardware.setVolume(0, of: uid, direction)
             } else if !muted, let saved {
                 volumesBeforeMute[direction]?[uid] = nil
+                lateReadings[direction] = nil
                 hardware.setVolume(saved, of: uid, direction)
             }
         }
-        refreshControls(direction, isSameDevice: true)
+    }
+
+    private func expectLateReading(of volume: Float, from uid: String, _ direction: AudioDirection) {
+        lateReadings[direction] = LateReading(uid: uid, volume: volume, until: .now + LateReading.window)
+        // If the device really stayed at its old volume, show that it is not muted.
+        Task { [weak self] in
+            try? await Task.sleep(for: LateReading.window)
+            guard let self, isRunning, defaultUID(direction) == uid else { return }
+            refreshControls(direction, isSameDevice: true)
+        }
+    }
+
+    private func isLate(_ volume: Float, from uid: String, _ direction: AudioDirection) -> Bool {
+        guard let late = lateReadings[direction], late.uid == uid, .now < late.until else { return false }
+        return abs(late.volume - volume) < 0.01
     }
 
     private func refreshControls(_ direction: AudioDirection, isSameDevice: Bool) {
@@ -195,7 +260,7 @@ final class AudioDeviceManager: AudioDeviceControlling {
         var volume = uid.flatMap { hardware.volume(of: $0, direction) }
         var isMuted = uid.flatMap { hardware.isMuted($0, direction) } ?? false
         if let uid, let saved = volumesBeforeMute[direction]?[uid] {
-            if let current = volume, current > 0.001 {
+            if let current = volume, current > 0.001, !isLate(current, from: uid, direction) {
                 // Someone turned the volume up elsewhere, which ends the mute.
                 volumesBeforeMute[direction]?[uid] = nil
             } else {
