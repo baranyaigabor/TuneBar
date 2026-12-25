@@ -20,6 +20,11 @@ final class AppState {
     @ObservationIgnored private var commandObserver: SharedSignalObserver?
     @ObservationIgnored private var publishedSnapshot: SharedSnapshot?
     @ObservationIgnored private var handledCommands: [UUID] = []
+    /// Apps that play now or did a moment ago, so a row does not vanish under the pointer between two songs.
+    private var recentlyPlaying: Set<String> = []
+    @ObservationIgnored private var departures: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private let lingerTime: Duration
+    private(set) var isPopoverVisible = false
     private let logger = Logger(subsystem: "com.baranyaigabor.tunebar", category: "state")
 
     /// The default stores are in memory, so previews and tests cannot reach the user's data.
@@ -28,12 +33,14 @@ final class AppState {
         devices: any AudioDeviceControlling,
         processes: any ProcessAudioControlling,
         meter: any InputMetering,
-        stores: AppStores = .inMemory()
+        stores: AppStores = .inMemory(),
+        lingerTime: Duration = .seconds(5)
     ) {
         deviceController = devices
         processController = processes
         inputMeter = meter
         self.stores = stores
+        self.lingerTime = lingerTime
     }
 
     func start() {
@@ -51,6 +58,7 @@ final class AppState {
             processController.apply(entry.settings, to: bundleID)
         }
         updateAppNames()
+        updateRecentlyPlaying()
         refreshLaunchesAtLogin()
 
         // Listen before reading, so a command sent in between is not missed.
@@ -74,6 +82,9 @@ final class AppState {
         commandObserver?.cancel()
         commandObserver = nil
         stores.flush()
+        departures.values.forEach { $0.cancel() }
+        departures = [:]
+        recentlyPlaying = []
 
         inputMeter.stop()
         processController.stop()
@@ -110,6 +121,7 @@ final class AppState {
         observeChanges(in: session)
         registerDevices()
         updateAppNames()
+        updateRecentlyPlaying()
         publishSnapshot()
     }
 
@@ -137,6 +149,7 @@ final class AppState {
     var canMuteOutput: Bool { deviceController.canMuteOutput }
     var canMuteInput: Bool { deviceController.canMuteInput }
     var inputLevel: InputLevel { inputMeter.level }
+    var inputMeterStatus: InputMeterStatus { inputMeter.status }
 
     func selectOutput(uid: String) {
         deviceController.selectOutput(uid: uid)
@@ -144,9 +157,13 @@ final class AppState {
     }
 
     /// While Mic Lock is on, the lock moves to the chosen microphone; otherwise the engine would undo the choice.
+    /// Choosing a Bluetooth one turns the lock off, because holding that is what the lock should prevent.
     func selectInput(uid: String) {
         if micLock.isEnabled, micLock.inputUID != uid {
-            setMicLock(MicLockConfiguration(isEnabled: true, inputUID: uid))
+            let isBluetooth = inputs.first { $0.uid == uid }?.transport == .bluetooth
+            setMicLock(isBluetooth
+                ? MicLockConfiguration(isEnabled: false, inputUID: micLock.inputUID)
+                : MicLockConfiguration(isEnabled: true, inputUID: uid))
         }
         deviceController.selectInput(uid: uid)
         clearActiveProfile { $0.inputUID != nil && $0.inputUID != uid }
@@ -218,6 +235,7 @@ final class AppState {
 
     /// Runs the input meter only while the popover is open.
     func setPopoverVisible(_ visible: Bool) {
+        isPopoverVisible = visible
         if visible {
             inputMeter.start()
             processController.refreshPermission()
@@ -231,10 +249,25 @@ final class AppState {
 
     var capturePermission: CapturePermission { processController.permission }
 
+    private func updateRecentlyPlaying() {
+        let playing = Set(processController.apps.filter(\.isPlaying).map(\.bundleID))
+        if !playing.isSubset(of: recentlyPlaying) { recentlyPlaying.formUnion(playing) }
+        for bundleID in playing { departures.removeValue(forKey: bundleID)?.cancel() }
+        for bundleID in recentlyPlaying.subtracting(playing) where departures[bundleID] == nil {
+            departures[bundleID] = Task { [weak self, lingerTime] in
+                try? await Task.sleep(for: lingerTime)
+                guard !Task.isCancelled, let self else { return }
+                departures[bundleID] = nil
+                recentlyPlaying.remove(bundleID)
+            }
+        }
+    }
+
     /// Pinned apps first, then playing apps, each by name. Hidden apps are left out.
     var mixerApps: [MixerApp] {
         let memory = stores.memory
-        return (processController.apps.filter(\.isPlaying) + apps(for: memory.pinned))
+        let playing = processController.apps.filter { $0.isPlaying || recentlyPlaying.contains($0.bundleID) }
+        return (playing + apps(for: memory.pinned))
             .reduce(into: [String: AudioApp]()) { $0[$1.bundleID] = $1 }
             .values
             .filter { !memory.isHidden($0.bundleID) }
@@ -267,6 +300,7 @@ final class AppState {
     }
 
     func failure(for bundleID: String) -> String? { processController.failures[bundleID] }
+    func retryApp(_ bundleID: String) { processController.retry(bundleID) }
 
     func setPinned(_ isPinned: Bool, bundleID: String) {
         stores.memory.setPinned(isPinned, bundleID: bundleID)
@@ -307,9 +341,14 @@ final class AppState {
     var activeProfileID: UUID? { stores.profiles.activeProfileID }
 
     /// Applies what the profile stores and leaves everything else alone: apps it does not mention keep
-    /// their settings, and a disconnected device is skipped.
+    /// their settings, and a disconnected device is skipped. A profile nothing was saved in yet, such as the
+    /// default ones, saves the current setup instead, so there is something to come back to.
     func activateProfile(id: UUID) {
         guard let profile = stores.profiles.profile(id: id) else { return }
+        guard !profile.isEmpty else {
+            captureProfile(id: id)
+            return
+        }
         // First, so the engine does not hold the old microphone against the profile's input.
         if let micLock = profile.micLock { applyMicLock(micLock) }
         if let uid = profile.outputUID, outputs.contains(where: { $0.uid == uid }) {

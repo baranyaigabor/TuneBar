@@ -60,7 +60,7 @@ private struct ShortcutSettings: View {
             }
             Section("Apps") {
                 LabeledContent("Mute or unmute an app", value: "Click its icon")
-                LabeledContent("Pin or hide an app", value: "Control-click its row")
+                LabeledContent("Pin or hide an app", value: "Control-click or expand its row")
             }
             Section {
                 LabeledContent("Open Settings", value: "⌘,")

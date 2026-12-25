@@ -13,6 +13,8 @@ protocol InputCapturing: AnyObject {
     /// Follows the default input until `stop()`.
     func start()
     func stop()
+    /// True while the input is left closed because opening it would do harm.
+    var isWaiting: Bool { get }
     /// The highest level since the last call.
     func takeLevel() -> InputLevel
 }
@@ -21,6 +23,7 @@ protocol InputCapturing: AnyObject {
 @MainActor @Observable
 final class InputMeterManager: InputMetering {
     private(set) var level = InputLevel.silent
+    private(set) var status = InputMeterStatus.off
 
     @ObservationIgnored private let capture: any InputCapturing
     @ObservationIgnored private let interval: Duration
@@ -47,6 +50,7 @@ final class InputMeterManager: InputMetering {
 
     func stop() {
         isStarted = false
+        status = .off
         guard let updates else { return }
         updates.cancel()
         self.updates = nil
@@ -55,14 +59,21 @@ final class InputMeterManager: InputMetering {
     }
 
     private func begin() {
-        guard isStarted, updates == nil, capture.isPermitted == true else { return }
+        guard isStarted, updates == nil else { return }
+        guard capture.isPermitted == true else {
+            status = .denied
+            return
+        }
         capture.start()
+        status = capture.isWaiting ? .waiting : .measuring
         updates = Task { [weak self, interval] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: interval)
                 guard !Task.isCancelled, let self else { return }
                 let next = Self.smoothed(level, toward: capture.takeLevel())
                 if next != level { level = next }
+                let status = capture.isWaiting ? InputMeterStatus.waiting : .measuring
+                if status != self.status { self.status = status }
             }
         }
     }
@@ -123,6 +134,7 @@ final class CoreAudioInputCapture: InputCapturing {
     private var systemListeners: [PropertyListener] = []
     private var usageListener: PropertyListener?
     private var usageCheck: Task<Void, Never>?
+    private(set) var isWaiting = false
 
     var isPermitted: Bool? {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
@@ -154,6 +166,7 @@ final class CoreAudioInputCapture: InputCapturing {
         systemListeners.forEach { $0.cancel() }
         systemListeners = []
         stopWatchingUsage()
+        isWaiting = false
         session.move(to: nil)
     }
 
@@ -174,6 +187,7 @@ final class CoreAudioInputCapture: InputCapturing {
 
     private func follow() {
         stopWatchingUsage()
+        isWaiting = false
         let input = AudioObjectID.system.read(AudioProperty(kAudioHardwarePropertyDefaultInputDevice), initial: AudioObjectID(0))
         guard let input, input != kAudioObjectUnknown else {
             session.move(to: nil)
@@ -182,6 +196,7 @@ final class CoreAudioInputCapture: InputCapturing {
         let inUse = AudioProperty(kAudioDevicePropertyDeviceIsRunningSomewhere)
         let transport = input.transport
         guard Self.mayOpen(transport: transport, isInUse: transport == .bluetooth && Self.isAnotherAppRecording()) else {
+            isWaiting = true
             session.move(to: nil)
             usageListener = PropertyListener(input, inUse) { [weak self] in self?.follow() }
             return

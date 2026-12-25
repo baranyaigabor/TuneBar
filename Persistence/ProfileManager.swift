@@ -40,7 +40,7 @@ final class ProfileManager {
         }
     }
 
-    /// They store nothing yet, so choosing one before customizing it changes no audio.
+    /// They store nothing yet. Choosing one for the first time saves the current setup in it.
     private static var defaults: [AudioProfile] {
         [
             AudioProfile(name: "Work", symbolName: "briefcase.fill"),

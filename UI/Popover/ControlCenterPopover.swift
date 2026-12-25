@@ -2,6 +2,8 @@ import SwiftUI
 
 /// The menu bar window. Everything keeps its height except the app mixer, which scrolls.
 struct ControlCenterPopover: View {
+    @Environment(AppState.self) private var state
+
     var body: some View {
         CappedHeightLayout(maxHeight: Metrics.popoverMaxHeight) {
             VStack(spacing: Metrics.cardSpacing) {
@@ -14,6 +16,8 @@ struct ControlCenterPopover: View {
             .padding(Metrics.outerPadding)
         }
         .frame(width: Metrics.popoverWidth)
+        // The window stays alive while closed; nobody sees the sliders follow the volume keys then.
+        .transaction { if !state.isPopoverVisible { $0.disablesAnimations = true } }
     }
 }
 

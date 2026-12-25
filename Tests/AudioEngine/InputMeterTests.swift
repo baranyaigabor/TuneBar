@@ -7,6 +7,7 @@ private final class FakeCapture: InputCapturing {
     var isPermitted: Bool?
     var measured = InputLevel(peak: 0.5, rms: 0.25)
     var log: [String] = []
+    var isWaiting = false
     var completion: (@MainActor () -> Void)?
 
     init(isPermitted: Bool?) { self.isPermitted = isPermitted }
@@ -60,8 +61,24 @@ private final class FakeCapture: InputCapturing {
 
     @Test func staysSilentWhenDenied() {
         let capture = FakeCapture(isPermitted: false)
-        InputMeterManager(capture: capture).start()
+        let meter = InputMeterManager(capture: capture)
+        meter.start()
         #expect(capture.log.isEmpty && capture.completion == nil)
+        #expect(meter.status == .denied)
+        meter.stop()
+        #expect(meter.status == .off)
+    }
+
+    @Test func saysWhenItWaitsForABluetoothMicrophone() async {
+        let capture = FakeCapture(isPermitted: true)
+        capture.isWaiting = true
+        let meter = InputMeterManager(capture: capture, interval: .milliseconds(1))
+        meter.start()
+        #expect(meter.status == .waiting)
+        capture.isWaiting = false
+        await wait { meter.status == .measuring }
+        #expect(meter.status == .measuring)
+        meter.stop()
     }
 
     @Test func levelsRiseAtOnceFallSlowlyAndStayInRange() {

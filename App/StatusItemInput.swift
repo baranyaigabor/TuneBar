@@ -10,6 +10,7 @@ final class StatusItemInput {
     private let state: AppState
     private var monitors: [Any] = []
     private var lastOptionClick: TimeInterval?
+    private var scrollTarget = ScrollTarget()
 
     init(state: AppState) {
         self.state = state
@@ -62,6 +63,11 @@ final class StatusItemInput {
     private func toggleMicrophone(at time: TimeInterval) {
         defer { lastOptionClick = time }
         if let lastOptionClick, abs(time - lastOptionClick) < 0.3 { return }
+        guard state.canMuteInput else {
+            // Silence here would look like a muted microphone.
+            NSSound.beep()
+            return
+        }
         state.setInputMuted(!state.isInputMuted)
     }
 
@@ -70,7 +76,7 @@ final class StatusItemInput {
         // Momentum would keep changing the volume after the fingers lift.
         guard event.momentumPhase.isEmpty, state.canSetOutputVolume, change != 0 else { return }
         let scale = SliderScale.volume
-        let volume = scale.clamped(state.outputVolume + change)
+        let volume = scrollTarget.moved(by: change, from: state.outputVolume, in: scale, at: event.timestamp)
         guard volume != state.outputVolume else { return }
         if scale.reachesDetent(from: state.outputVolume, to: volume) {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)

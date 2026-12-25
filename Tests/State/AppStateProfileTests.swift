@@ -53,6 +53,7 @@ import Testing
 
     @Test func activationLeavesUnmentionedAppsAlone() {
         let launch = Launch(directory)
+        launch.state.captureProfile(id: launch.state.profiles[0].id)
         launch.state.updateApp(faceTime) { $0.volume = 0.4 }
         launch.state.activateProfile(id: launch.state.profiles[0].id)
         #expect(launch.state.appSettings(for: faceTime).volume == 0.4)
@@ -73,14 +74,23 @@ import Testing
         #expect(launch.state.profiles.last?.outputUID == "airpods")
     }
 
-    @Test func defaultProfileLeavesMicLockAlone() {
+    @Test func aDefaultProfileSavesTheSetupTheFirstTime() {
         let state = Launch(directory).state
+        let (work, gaming) = (state.profiles[0].id, state.profiles[1].id)
         let lock = MicLockConfiguration(isEnabled: true, inputUID: "usb")
         state.setMicLock(lock)
-        state.activateProfile(id: state.profiles[0].id)
-        #expect(state.micLock == lock)
+        state.updateApp(music) { $0.volume = 0.2 }
+        state.activateProfile(id: work)
+        #expect(state.micLock == lock && state.activeProfileID == work)
+        #expect(!state.profiles[0].isEmpty && state.profiles[1].isEmpty)
+
+        state.updateApp(music) { $0.volume = 1.2 }
         state.setMicLock(MicLockConfiguration())
-        #expect(state.activeProfileID != nil)
+        state.activateProfile(id: gaming)
+        state.activateProfile(id: work)
+        #expect(state.appSettings(for: music).volume == 0.2 && state.micLock == lock)
+        state.activateProfile(id: gaming)
+        #expect(state.appSettings(for: music).volume == 1.2 && !state.micLock.isEnabled)
     }
 
     @Test func unknownProfileIsIgnored() {

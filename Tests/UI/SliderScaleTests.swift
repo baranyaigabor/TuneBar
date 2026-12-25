@@ -1,5 +1,24 @@
 import Testing
 
+@Suite struct ScrollTargetTests {
+    /// A device with 16 volume steps rounds a single scroll step away.
+    @Test func smallStepsAddUpOnACoarseDevice() {
+        var target = ScrollTarget()
+        var volume: Float = 0.5
+        for event in 0..<100 {
+            let wanted = target.moved(by: 0.004, from: volume, in: .volume, at: Double(event) / 60)
+            volume = (wanted * 16).rounded() / 16
+        }
+        #expect(volume > 0.85)
+    }
+
+    @Test func aPauseStartsFromTheRealValue() {
+        var target = ScrollTarget()
+        _ = target.moved(by: 0.3, from: 0.5, in: .volume, at: 10)
+        #expect(target.moved(by: 0.1, from: 0.2, in: .volume, at: 12) == Float(0.2) + 0.1)
+    }
+}
+
 @Suite struct SliderScaleTests {
     @Test func boostPutsFullVolumeInTheMiddle() {
         #expect(SliderScale.boost.fraction(of: 1) == 0.5)

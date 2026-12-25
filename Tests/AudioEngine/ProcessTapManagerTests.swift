@@ -304,9 +304,14 @@ private final class FakeFactory: TapFactory {
         // Dragging the slider must not hammer Core Audio.
         manager.apply(AppAudioSettings(volume: 0.7), to: "music")
         #expect(await events(manager) == [.failedOpen, .failedOpen, .failedOpen])
-        // A new device is a new chance.
+        // A new device is a new chance, and so is the user asking for it.
+        factory.state.withLock { $0.failingOpens = 3 }
         hardware.outputs.insert("hdmi")
         hardware.send()
+        await wait { factory.state.withLock { $0.events.count } == 3 }
+        try? await Task.sleep(for: .milliseconds(40))
+        #expect(await events(manager) == [.failedOpen, .failedOpen, .failedOpen])
+        manager.retry("music")
         #expect(await events(manager) == [.open(1, [1], "speakers", isActive: true)])
         #expect(manager.failures.isEmpty)
     }

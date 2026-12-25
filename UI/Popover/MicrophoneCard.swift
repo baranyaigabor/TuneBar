@@ -2,6 +2,7 @@ import SwiftUI
 
 struct MicrophoneCard: View {
     @Environment(AppState.self) private var state
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -25,6 +26,8 @@ struct MicrophoneCard: View {
                     isDimmed: state.isInputMuted
                 ) { state.setInputGain($0) }
                 .disabled(!state.canSetInputGain)
+                // Ends a drag when the device changes; its level must not carry over to the new one.
+                .id(state.inputUID)
                 MuteButton(
                     name: "Microphone",
                     symbolName: "mic.slash.fill",
@@ -33,7 +36,8 @@ struct MicrophoneCard: View {
                 .disabled(!state.canMuteInput)
             }
             InputLevelMeter()
-            if !state.canSetInputGain {
+            meterNote
+            if state.inputUID != nil, !state.canSetInputGain {
                 Text(state.canMuteInput ? "This microphone sets its own level." : "This microphone can’t be adjusted or muted here.")
                     .font(.metadata)
                     .foregroundStyle(.secondary)
@@ -41,6 +45,30 @@ struct MicrophoneCard: View {
             micLockToggle
         }
         .card()
+    }
+
+    /// Says why the meter stays flat.
+    @ViewBuilder private var meterNote: some View {
+        switch state.inputMeterStatus {
+        case .denied:
+            HStack(alignment: .firstTextBaseline) {
+                Text("Microphone access is off.").foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                Button("Open Settings…") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Microphone") {
+                        openURL(url)
+                    }
+                }
+                .controlSize(.small)
+            }
+            .font(.metadata)
+        case .waiting:
+            Text("Level appears when an app uses this mic.")
+                .font(.metadata)
+                .foregroundStyle(.secondary)
+        case .off, .measuring:
+            EmptyView()
+        }
     }
 
     private var micLockToggle: some View {
@@ -76,7 +104,7 @@ struct MicrophoneCard: View {
 
     private var lockedInputName: String {
         guard let uid = state.micLock.inputUID else { return "Built-in" }
-        return state.knownDevices.first { $0.uid == uid }?.name ?? "Saved Microphone"
+        return state.inputs.first { $0.uid == uid }?.name ?? "Not connected"
     }
 }
 
