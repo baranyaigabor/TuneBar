@@ -36,52 +36,42 @@ private struct CappedHeightLayout: Layout {
     }
 }
 
+/// Icon-only buttons. Their names stay in the tooltip and for VoiceOver.
 private struct PopoverFooter: View {
     var body: some View {
         HStack {
-            OpenSettingsButton()
+            OpenSettingsButton(iconOnly: true)
             Spacer()
-            Button("Quit TuneBar") { NSApp.terminate(nil) }
+            Button("Quit TuneBar", systemImage: "power") { NSApp.terminate(nil) }
+                .labelStyle(.iconOnly)
+                .help("Quit TuneBar")
         }
-        .buttonStyle(FooterButtonStyle())
+        .buttonStyle(IconButtonStyle())
     }
 }
 
 /// Used in the popover and in the app menu, which provides the Command-comma shortcut.
 struct OpenSettingsButton: View {
+    var iconOnly = false
+
     @Environment(\.openSettings) private var openSettings
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        Button("Settings…") {
+        Button {
             dismiss()
             openSettings()
             // Closing the popover hands focus back to the previous app, and the plain
             // activate() is then refused, which leaves Settings behind other windows.
             NSApp.activate(ignoringOtherApps: true)
+        } label: {
+            if iconOnly {
+                Label("Settings…", systemImage: "gearshape").labelStyle(.iconOnly)
+            } else {
+                Text("Settings…")
+            }
         }
-    }
-}
-
-private struct FooterButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        FooterButtonBody(configuration: configuration)
-    }
-
-    private struct FooterButtonBody: View {
-        let configuration: Configuration
-        @State private var isHovered = false
-
-        var body: some View {
-            configuration.label
-                .font(.system(size: 12))
-                .foregroundStyle(isHovered ? .primary : .secondary)
-                .padding(.horizontal, 8)
-                .frame(height: Metrics.iconButton)
-                .background(Color.primary.opacity(configuration.isPressed ? 0.16 : isHovered ? 0.1 : 0), in: Capsule())
-                .contentShape(Capsule())
-                .onHover { isHovered = $0 }
-        }
+        .help("Settings")
     }
 }
 
