@@ -4,7 +4,8 @@ extension AppState {
         AppState(
             devices: AudioDeviceManager(),
             processes: ProcessTapManager(),
-            meter: InputMeterManager()
+            meter: InputMeterManager(),
+            stores: .live()
         )
     }
 
