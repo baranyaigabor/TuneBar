@@ -122,6 +122,7 @@ final class CoreAudioInputCapture: InputCapturing {
     private let session = InputSession()
     private var systemListeners: [PropertyListener] = []
     private var usageListener: PropertyListener?
+    private var usageCheck: Task<Void, Never>?
 
     var isPermitted: Bool? {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
@@ -138,17 +139,21 @@ final class CoreAudioInputCapture: InputCapturing {
     }
 
     func start() {
-        systemListeners = [kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyServiceRestarted].map {
-            PropertyListener(.system, AudioProperty($0)) { [weak self] in self?.follow() }
-        }
+        systemListeners = [
+            PropertyListener(.system, AudioProperty(kAudioHardwarePropertyDefaultInputDevice)) { [weak self] in self?.follow() },
+            PropertyListener(.system, AudioProperty(kAudioHardwarePropertyServiceRestarted)) { [weak self] in
+                // The new server knows neither our listeners nor our IO proc.
+                self?.stop()
+                self?.start()
+            }
+        ]
         follow()
     }
 
     func stop() {
         systemListeners.forEach { $0.cancel() }
         systemListeners = []
-        usageListener?.cancel()
-        usageListener = nil
+        stopWatchingUsage()
         session.move(to: nil)
     }
 
@@ -160,21 +165,48 @@ final class CoreAudioInputCapture: InputCapturing {
         transport != .bluetooth || isInUse
     }
 
-    private func follow() {
+    private func stopWatchingUsage() {
         usageListener?.cancel()
         usageListener = nil
+        usageCheck?.cancel()
+        usageCheck = nil
+    }
+
+    private func follow() {
+        stopWatchingUsage()
         let input = AudioObjectID.system.read(AudioProperty(kAudioHardwarePropertyDefaultInputDevice), initial: AudioObjectID(0))
         guard let input, input != kAudioObjectUnknown else {
             session.move(to: nil)
             return
         }
         let inUse = AudioProperty(kAudioDevicePropertyDeviceIsRunningSomewhere)
-        guard Self.mayOpen(transport: input.transport, isInUse: input.readFlag(inUse) ?? false) else {
+        let transport = input.transport
+        guard Self.mayOpen(transport: transport, isInUse: transport == .bluetooth && Self.isAnotherAppRecording()) else {
             session.move(to: nil)
             usageListener = PropertyListener(input, inUse) { [weak self] in self?.follow() }
             return
         }
         session.move(to: input)
+        if transport == .bluetooth { closeWhenUnused() }
+    }
+
+    /// Our own IO proc keeps the device "in use", so only asking the other processes tells when a call ended.
+    /// Runs only while the popover is open and a Bluetooth microphone is metered.
+    private func closeWhenUnused() {
+        usageCheck = Task { [weak self] in
+            repeat {
+                try? await Task.sleep(for: .seconds(1))
+                if Task.isCancelled { return }
+            } while Self.isAnotherAppRecording()
+            self?.follow()
+        }
+    }
+
+    private static func isAnotherAppRecording() -> Bool {
+        AudioObjectID.system.readArray(AudioProperty(kAudioHardwarePropertyProcessObjectList), of: AudioObjectID(0)).contains {
+            $0.readFlag(AudioProperty(kAudioProcessPropertyIsRunningInput)) == true
+                && $0.read(AudioProperty(kAudioProcessPropertyPID), initial: pid_t(0)) != getpid()
+        }
     }
 }
 
