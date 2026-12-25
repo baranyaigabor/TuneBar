@@ -3,7 +3,8 @@ import os
 
 /// One versioned JSON file: `{"version": 1, "value": …}`.
 ///
-/// Saves wait until changes pause, so dragging a slider writes once. A file that is corrupt or comes
+/// Saves wait until changes pause, so dragging a slider writes once, but never longer than
+/// `maximumDelay`, so a crash cannot lose more than that. A file that is corrupt or comes
 /// from a newer TuneBar is moved aside and never overwritten.
 @MainActor
 final class JSONFile<Value: Codable & Equatable> {
@@ -26,18 +27,21 @@ final class JSONFile<Value: Codable & Equatable> {
     private let url: URL?
     private let version: Int
     private let saveDelay: Duration
+    private let maximumDelay: Duration
     private let logger = Logger(subsystem: "com.baranyaigabor.tunebar", category: "persistence")
 
     private var unsaved: Value?
     private var saveTask: Task<Void, Never>?
+    private var unsavedSince: ContinuousClock.Instant?
     private var canWrite = true
     private(set) var writeCount = 0
 
     /// A `nil` URL keeps everything in memory, for previews and tests.
-    init(url: URL?, version: Int = 1, saveDelay: Duration = .milliseconds(500)) {
+    init(url: URL?, version: Int = 1, saveDelay: Duration = .milliseconds(500), maximumDelay: Duration = .seconds(2)) {
         self.url = url
         self.version = version
         self.saveDelay = saveDelay
+        self.maximumDelay = maximumDelay
     }
 
     func load() -> LoadResult {
@@ -48,8 +52,10 @@ final class JSONFile<Value: Codable & Equatable> {
         } catch CocoaError.fileReadNoSuchFile {
             return .missing
         } catch {
+            // The content may be fine and only out of reach for now, so leave the file alone.
             logger.error("Cannot read \(url.lastPathComponent, privacy: .public): \(error)")
-            return setAside(url, reason: "unreadable")
+            canWrite = false
+            return .setAside
         }
 
         let decoder = JSONDecoder()
@@ -67,8 +73,11 @@ final class JSONFile<Value: Codable & Equatable> {
     func scheduleSave(_ value: Value) {
         unsaved = value
         saveTask?.cancel()
-        saveTask = Task { [weak self, saveDelay] in
-            try? await Task.sleep(for: saveDelay)
+        let since = unsavedSince ?? .now
+        unsavedSince = since
+        let delay = max(.zero, min(saveDelay, maximumDelay - since.duration(to: .now)))
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
             self?.flush()
         }
@@ -78,6 +87,7 @@ final class JSONFile<Value: Codable & Equatable> {
     func flush() {
         saveTask?.cancel()
         saveTask = nil
+        unsavedSince = nil
         guard let url, canWrite, let value = unsaved else { return }
         do {
             let encoder = JSONEncoder()

@@ -39,6 +39,26 @@ import Testing
         #expect(file.writeCount == 1)
     }
 
+    @Test func constantChangesAreStillSaved() async throws {
+        let file = JSONFile<Value>(url: url, saveDelay: .milliseconds(200), maximumDelay: .milliseconds(60))
+        for number in 1...30 {
+            file.scheduleSave(Value(number: number))
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(file.writeCount >= 1)
+    }
+
+    @Test func aFileThatCannotBeReadIsLeftInPlace() throws {
+        try write(#"{"version":2,"value":{"number":4}}"#)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: url.path)
+        let locked = file()
+        #expect(locked.load() == .setAside)
+        locked.scheduleSave(Value(number: 1))
+        locked.flush()
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        #expect(file().load() == .loaded(Value(number: 4)))
+    }
+
     @Test func flushWritesOnceAndCancelsTheDelayedSave() async throws {
         let file = file(delay: .milliseconds(20))
         file.scheduleSave(Value(number: 1))
