@@ -130,11 +130,12 @@ struct DSPProcessor: ~Copyable {
             Self.sanitize(sourceLeft, count)
             Self.sanitize(sourceRight, count)
 
+            // The knee follows the ramped gain; a sudden change of its own would be a click.
+            let knee = Self.knee(for: current.peakGain)
             mix(sourceLeft, sourceRight, mixedLeft, mixedRight, count)
-
-            let knee = Self.knee(for: max(current.peakGain, target.peakGain))
-            Self.limit(mixedLeft, count, knee: knee)
-            Self.limit(mixedRight, count, knee: knee)
+            let nextKnee = Self.knee(for: current.peakGain)
+            Self.limit(mixedLeft, count, from: knee, to: nextKnee)
+            Self.limit(mixedRight, count, from: knee, to: nextKnee)
 
             if isMonoDevice {
                 var half: Float = 0.5
@@ -201,13 +202,14 @@ struct DSPProcessor: ~Copyable {
         return sample < 0 ? -shaped : shaped
     }
 
-    private static func limit(_ samples: UnsafeMutablePointer<Float>, _ count: Int, knee: Float) {
+    private static func limit(_ samples: UnsafeMutablePointer<Float>, _ count: Int, from knee: Float, to nextKnee: Float) {
         var peak: Float = 0
         vDSP_maxmgv(samples, 1, &peak, vDSP_Length(count))
-        guard peak > knee else { return }
+        guard peak > min(knee, nextKnee) else { return }
+        let step = (nextKnee - knee) / Float(count)
         var index = 0
         while index < count {
-            samples[index] = limited(samples[index], knee: knee)
+            samples[index] = limited(samples[index], knee: knee + step * Float(index))
             index += 1
         }
     }

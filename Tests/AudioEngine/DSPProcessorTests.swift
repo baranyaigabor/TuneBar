@@ -119,6 +119,25 @@ final class TestBuffers {
         #expect(DSPProcessor.limited(0.79, knee: 0.8) == 0.79)
     }
 
+    @Test func raisingTheVolumeIntoBoostDoesNotClick() {
+        let control = DSPControl(AppAudioSettings(volume: 1))
+        var processor = DSPProcessor(control: control)
+        let input = TestBuffers(layout: [2], frames: 2_048, fill: 0.98)
+        let output = TestBuffers(layout: [2], frames: 2_048)
+        withExtendedLifetime((input, output, control)) {
+            processor.render(input: input.list.unsafePointer, output: output.list.unsafeMutablePointer)
+            var last = output[0, 2_047]
+            control.update(AppAudioSettings(volume: 1.25))
+            processor.render(input: input.list.unsafePointer, output: output.list.unsafeMutablePointer)
+            var largest: Float = 0
+            for sample in output.channel(0) {
+                largest = max(largest, abs(sample - last))
+                last = sample
+            }
+            #expect(largest < 0.002)
+        }
+    }
+
     @Test func balanceAttenuatesOnlyTheOppositeSide() {
         let left = settled(AppAudioSettings(balance: -1), input: stereo(0.5, 0.5))
         #expect(left[0, 0] == 0.5 && left[1, 0] == 0)
