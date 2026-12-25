@@ -73,6 +73,14 @@ struct InputLevel: Equatable, Sendable {
     var rms: Float
 }
 
+enum InputMeterStatus: Sendable {
+    case off, measuring
+    /// The user has not allowed microphone access.
+    case denied
+    /// A Bluetooth microphone nobody uses. Opening it for the meter would lower the sound quality.
+    case waiting
+}
+
 /// Device UIDs, highest priority first. May contain disconnected devices.
 struct DevicePriorities: Codable, Equatable, Sendable {
     var outputs: [String] = []
@@ -110,6 +118,9 @@ struct AudioProfile: Identifiable, Codable, Equatable, Sendable {
     var micLock: MicLockConfiguration?
     /// Keyed by bundle ID.
     var apps: [String: AppAudioSettings] = [:]
+
+    /// True until a setup was saved in it.
+    var isEmpty: Bool { outputUID == nil && inputUID == nil && micLock == nil && apps.isEmpty }
 }
 
 extension AudioProfile {

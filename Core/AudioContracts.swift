@@ -54,11 +54,14 @@ protocol ProcessAudioControlling: AnyObject {
     func apply(_ settings: AppAudioSettings, to bundleID: String)
     /// Reads the permission again. macOS does not say when the user changes it in System Settings.
     func refreshPermission()
+    /// Tries again after a failure.
+    func retry(_ bundleID: String)
 }
 
 @MainActor
 protocol InputMetering: AnyObject {
     var level: InputLevel { get }
+    var status: InputMeterStatus { get }
     /// Called while the popover is visible only, so the mic indicator is not always on.
     func start()
     func stop()

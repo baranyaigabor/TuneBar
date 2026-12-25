@@ -22,6 +22,29 @@ import Testing
         #expect(state.micLock == MicLockConfiguration(isEnabled: true, inputUID: "usb"))
     }
 
+    @Test func choosingABluetoothMicrophoneTurnsTheLockOff() {
+        let state = AppState.preview()
+        state.setMicLock(MicLockConfiguration(isEnabled: true, inputUID: "mic"))
+        state.selectInput(uid: "airpods")
+        #expect(state.inputUID == "airpods")
+        #expect(state.micLock == MicLockConfiguration(isEnabled: false, inputUID: "mic"))
+    }
+
+    @Test func aRowStaysForAMomentAfterItsAppStops() async {
+        let processes = PreviewProcessController()
+        let state = AppState(
+            devices: PreviewDeviceController(), processes: processes, meter: PreviewInputMeter(), lingerTime: .milliseconds(80)
+        )
+        state.start()
+        let index = processes.apps.firstIndex { $0.bundleID == music }!
+        processes.apps[index].isPlaying = false
+        #expect(state.mixerApps.map(\.id).contains(music))
+        await eventually { !state.mixerApps.map(\.id).contains(music) }
+        processes.apps[index].isPlaying = true
+        #expect(state.mixerApps.map(\.id).contains(music))
+        state.stop()
+    }
+
     private let directory: TemporaryDirectory
     init() throws { directory = try TemporaryDirectory() }
 

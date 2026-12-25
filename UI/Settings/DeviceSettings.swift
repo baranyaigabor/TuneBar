@@ -52,7 +52,10 @@ struct DeviceSettings: View {
                 Picker("Microphone to keep", selection: lockBinding(\.inputUID)) {
                     Text("Microphone in Use").tag(String?.none)
                     Divider()
-                    ForEach(state.knownDevices.filter(\.hasInput)) { Text($0.name).tag(Optional($0.uid)) }
+                    ForEach(state.knownDevices.filter(\.hasInput)) { device in
+                        let isConnected = state.inputs.contains { $0.uid == device.uid }
+                        Text(isConnected ? device.name : "\(device.name) (Not Connected)").tag(Optional(device.uid))
+                    }
                     if let uid = state.micLock.inputUID, !state.knownDevices.contains(where: { $0.uid == uid }) {
                         Text("Saved Microphone (Not Connected)").tag(Optional(uid))
                     }

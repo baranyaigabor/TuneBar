@@ -50,11 +50,13 @@ final class PreviewProcessController: ProcessAudioControlling {
     func stop() { applied = [:] }
     func apply(_ settings: AppAudioSettings, to bundleID: String) { applied[bundleID] = settings }
     func refreshPermission() {}
+    func retry(_ bundleID: String) { failures[bundleID] = nil }
 }
 
 @MainActor @Observable
 final class PreviewInputMeter: InputMetering {
     var level = InputLevel.silent
+    var status = InputMeterStatus.measuring
     func start() { level = InputLevel(peak: 0.62, rms: 0.4) }
     func stop() { level = .silent }
 }

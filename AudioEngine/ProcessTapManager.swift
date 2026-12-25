@@ -1,6 +1,7 @@
 import CoreAudio
 import Foundation
 import Observation
+import os
 
 /// Lists the apps that can play audio and keeps one tap for each app whose settings are not neutral.
 @MainActor @Observable
@@ -10,6 +11,9 @@ final class ProcessTapManager: ProcessAudioControlling {
     private(set) var failures: [String: String] = [:]
 
     static let permissionMessage = "Allow TuneBar to record system audio in System Settings › Privacy & Security."
+
+    static let failureMessage = "TuneBar can’t control this app right now."
+    private static let logger = Logger(subsystem: "com.baranyaigabor.tunebar", category: "taps")
 
     /// What the worker should have in place for one app.
     private struct Plan: Equatable {
@@ -282,7 +286,8 @@ final class ProcessTapManager: ProcessAudioControlling {
             // The previous session stays, so `applied` does too.
             let attempts = entry.failure?.plan == plan ? (entry.failure?.attempts ?? 0) + 1 : 1
             entry.failure = Failure(plan: plan, attempts: attempts)
-            report("TuneBar could not control this app: failed to \(error.operation) (\(error.status)).", for: bundleID)
+            Self.logger.error("Failed to \(error.operation, privacy: .public): \(error.status)")
+            report(Self.failureMessage, for: bundleID)
             if attempts < Self.maximumAttempts { retry(bundleID, plan) }
         } else {
             entry.applied = plan
@@ -346,6 +351,12 @@ final class ProcessTapManager: ProcessAudioControlling {
             }
         }
         return permission == .granted
+    }
+
+    func retry(_ bundleID: String) {
+        guard entries[bundleID]?.failure != nil else { return }
+        entries[bundleID]?.failure = nil
+        reconcile(bundleID)
     }
 
     func refreshPermission() {
