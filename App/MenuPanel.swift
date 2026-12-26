@@ -20,7 +20,8 @@ final class MenuPanelController {
 
     /// Opens the menu near where Control Center was: at the top right of the screen with the pointer.
     func show() {
-        close()
+        // One click in Control Center can ask twice: it opens the app and sends the command.
+        guard panel == nil else { return }
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? .main else { return }
 
         menuBarOwner = NSWorkspace.shared.menuBarOwningApplication

@@ -5,7 +5,11 @@ struct TuneBarApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
 
     var body: some Scene {
-        MenuBarExtra {
+        // The user can also drag the icon out of the menu bar, which changes the setting.
+        MenuBarExtra(isInserted: Binding(
+            get: { delegate.state.showsMenuBarIcon },
+            set: { delegate.state.setShowsMenuBarIcon($0) }
+        )) {
             PopoverRoot(state: delegate.state, input: delegate.statusItemInput)
         } label: {
             MenuBarLabel(state: delegate.state)

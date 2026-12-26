@@ -1,13 +1,14 @@
 import Foundation
 import Observation
 
-/// Device rules that apply to the whole app.
+/// Device rules and options that apply to the whole app.
 struct StoredSettings: Codable, Equatable, Sendable {
     var priorities = DevicePriorities()
     var isAutoSwitchEnabled = false
     var micLock = MicLockConfiguration()
     /// Every device seen so far, so disconnected ones keep their names in the priority lists.
     var knownDevices: [AudioDevice] = []
+    var showsMenuBarIcon = true
 }
 
 extension StoredSettings {
@@ -17,7 +18,8 @@ extension StoredSettings {
             priorities: values.value(.priorities, or: DevicePriorities()),
             isAutoSwitchEnabled: values.value(.isAutoSwitchEnabled, or: false),
             micLock: values.value(.micLock, or: MicLockConfiguration()),
-            knownDevices: values.elements(.knownDevices)
+            knownDevices: values.elements(.knownDevices),
+            showsMenuBarIcon: values.value(.showsMenuBarIcon, or: true)
         )
     }
 }

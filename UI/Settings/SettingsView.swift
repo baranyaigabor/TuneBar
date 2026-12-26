@@ -39,10 +39,26 @@ private struct GeneralSettings: View {
                     Text("Couldn’t change this setting. \(error)").foregroundStyle(.secondary)
                 }
             }
+            Section {
+                Toggle("Show TuneBar in the menu bar", isOn: Binding(
+                    get: { state.showsMenuBarIcon },
+                    set: { state.setShowsMenuBarIcon($0) }
+                ))
+            } footer: {
+                Text(iconNote).foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
         // The user can also change this in System Settings.
         .onAppear { state.refreshLaunchesAtLogin() }
+    }
+
+    private var iconNote: LocalizedStringKey {
+        if #available(macOS 26, *) {
+            "Without the icon, open TuneBar from Control Center or open the app again."
+        } else {
+            "To bring the icon back, open TuneBar again."
+        }
     }
 }
 
