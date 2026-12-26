@@ -467,6 +467,14 @@ final class AppState {
 
     // MARK: General
 
+    /// Without the icon the menu still opens from Control Center, and when TuneBar is opened again.
+    var showsMenuBarIcon: Bool { stores.settings.value.showsMenuBarIcon }
+    func setShowsMenuBarIcon(_ shows: Bool) {
+        // SwiftUI writes the value back on every update, and storing it again would cause the next one.
+        guard shows != showsMenuBarIcon else { return }
+        stores.settings.value.showsMenuBarIcon = shows
+    }
+
     /// The real status, which the user can also change in System Settings.
     private(set) var launchesAtLogin = false
     /// Why the last change failed, or `nil`.

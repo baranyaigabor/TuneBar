@@ -12,7 +12,8 @@ import Testing
             priorities: DevicePriorities(outputs: ["usb", "speakers"], inputs: ["mic"]),
             isAutoSwitchEnabled: false,
             micLock: MicLockConfiguration(isEnabled: true, inputUID: "mic"),
-            knownDevices: [AudioDevice(uid: "usb", name: "Interface", transport: .usb, hasOutput: true, hasInput: true)]
+            knownDevices: [AudioDevice(uid: "usb", name: "Interface", transport: .usb, hasOutput: true, hasInput: true)],
+            showsMenuBarIcon: false
         )
         store.value = value
         store.flush()
@@ -20,5 +21,13 @@ import Testing
         let second = SettingsStore(directory: directory.url)
         #expect(!second.isFirstLaunch)
         #expect(second.value == value)
+    }
+
+    /// Settings from before the option existed.
+    @Test func menuBarIconShowsUnlessTurnedOff() throws {
+        try Data(#"{"version": 1, "value": {"isAutoSwitchEnabled": true}}"#.utf8).write(to: directory.url.appending(path: "settings.json"))
+        let store = SettingsStore(directory: directory.url)
+        #expect(store.value.isAutoSwitchEnabled)
+        #expect(store.value.showsMenuBarIcon)
     }
 }

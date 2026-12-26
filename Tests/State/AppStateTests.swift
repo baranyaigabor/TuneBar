@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Testing
 
 @MainActor @Suite struct AppStateTests {
@@ -179,5 +180,25 @@ import Testing
         #expect(second.state.hiddenApps == [AudioApp(bundleID: music, name: "Music", isPlaying: false)])
         second.state.setHidden(false, bundleID: music)
         #expect(second.state.hiddenApps.isEmpty)
+    }
+
+    @Test func menuBarIconChoiceSurvivesARelaunch() throws {
+        let directory = try TemporaryDirectory()
+        let first = Launch(directory)
+        #expect(first.state.showsMenuBarIcon)
+        first.state.setShowsMenuBarIcon(false)
+        first.state.stop()
+        #expect(!Launch(directory).state.showsMenuBarIcon)
+    }
+
+    /// `MenuBarExtra` writes the value back on every update; a change report then would never end.
+    @Test func writingTheSameMenuBarIconChoiceReportsNoChange() {
+        let state = AppState.preview()
+        let changes = Counter()
+        withObservationTracking { _ = state.showsMenuBarIcon } onChange: { changes.increment() }
+        state.setShowsMenuBarIcon(true)
+        #expect(changes.value == 0)
+        state.setShowsMenuBarIcon(false)
+        #expect(changes.value == 1)
     }
 }
