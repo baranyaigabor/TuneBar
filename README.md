@@ -33,6 +33,7 @@
 - **Device priority lists** — Order preferred outputs and inputs with optional automatic switching (off by default).
 - **Profiles** — Save and switch output, input, Mic Lock, and per-app settings in one click.
 - **Control Center controls** — A button that opens the full TuneBar menu, native toggles for microphone mute and Mic Lock, and profile switching (requires macOS 26 or later).
+- **Optional menu bar icon** — Hide the icon in Settings and open TuneBar from Control Center, or by opening the app again.
 
 ### Adding TuneBar to Control Center
 
