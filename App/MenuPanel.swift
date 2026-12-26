@@ -160,6 +160,8 @@ private final class MenuPanel: NSPanel {
     func fadeIn() {
         alphaValue = 0
         makeKeyAndOrderFront(nil)
+        // With keyboard navigation on, the system selects a control at once. Tab still does, on request.
+        makeFirstResponder(nil)
         NSAnimationContext.runAnimationGroup { context in
             context.duration = Self.fadeInDuration
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)

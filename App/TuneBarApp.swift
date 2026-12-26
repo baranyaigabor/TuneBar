@@ -40,6 +40,8 @@ private struct PopoverRoot: View {
                     dismiss()
                 } else {
                     state.setPopoverVisible(isVisible)
+                    // With keyboard navigation on, the system selects a control at once. Tab still does, on request.
+                    if isVisible { DispatchQueue.main.async { NSApp.keyWindow?.makeFirstResponder(nil) } }
                 }
             })
     }
