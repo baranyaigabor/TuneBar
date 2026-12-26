@@ -32,3 +32,18 @@ import Testing
         #expect(!module.opensPanel(at: click))
     }
 }
+
+@Suite struct KeyboardShortcutTests {
+    private let standard = KeyboardShortcut(key: 8, modifiers: .maskSecondaryFn)
+
+    @Test func usesTheDefaultUntilTheUserChangesIt() {
+        #expect(KeyboardShortcut(saved: nil, default: standard) == standard)
+        #expect(KeyboardShortcut(saved: ["enabled": true], default: standard) == standard)
+    }
+
+    @Test func followsTheUsersChoice() {
+        let saved: [String: Any] = ["enabled": true, "value": ["type": "standard", "parameters": [107, 40, 1_048_576]]]
+        #expect(KeyboardShortcut(saved: saved, default: standard) == KeyboardShortcut(key: 40, modifiers: .maskCommand))
+        #expect(KeyboardShortcut(saved: ["enabled": false], default: standard) == nil)
+    }
+}

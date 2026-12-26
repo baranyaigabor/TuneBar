@@ -146,25 +146,37 @@ struct SoundModule: Equatable {
 /// Opens Control Center, which has no public way to do so. Needs the Accessibility permission.
 enum SystemControlCenter {
     /// Returns true as soon as it is on screen, or false if it does not come.
+    ///
+    /// Call while TuneBar has the keyboard, so a shortcut that the system ignores ends up there
+    /// and types nothing into another app.
     static func open() async -> Bool {
         // Asking another process can take a moment, and the menu is moving meanwhile.
         await Task.detached(priority: .userInitiated) {
             guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: SoundModule.controlCenterID).first else { return false }
-            if isOnScreen(app.processIdentifier) { return true }
-            let root = AXUIElementCreateApplication(app.processIdentifier)
+            let processID = app.processIdentifier
+            if isOnScreen(processID) { return true }
+            // Works over a full-screen app too, where the menu bar and its icons are hidden.
+            if let shortcut = KeyboardShortcut.controlCenter, shortcut.press(), await appears(processID) {
+                logger.notice("Control Center opened with its shortcut")
+                return true
+            }
+            let root = AXUIElementCreateApplication(processID)
             AXUIElementSetMessagingTimeout(root, 0.5)
-            guard let icon = icon(in: root) else {
-                logger.error("Cannot find the menu bar icon of Control Center")
-                return false
+            if let icon = icon(in: root), AXUIElementPerformAction(icon, kAXPressAction as CFString) == .success, await appears(processID) {
+                logger.notice("Control Center opened with its icon")
+                return true
             }
-            let result = AXUIElementPerformAction(icon, kAXPressAction as CFString)
-            for _ in 0..<40 {
-                if isOnScreen(app.processIdentifier) { return true }
-                try? await Task.sleep(for: .milliseconds(15))
-            }
-            logger.error("Control Center did not open: \(result.rawValue, privacy: .public)")
+            logger.error("Control Center did not open")
             return false
         }.value
+    }
+
+    private static func appears(_ processID: pid_t) async -> Bool {
+        for _ in 0..<40 {
+            if isOnScreen(processID) { return true }
+            try? await Task.sleep(for: .milliseconds(15))
+        }
+        return false
     }
 
     private static func icon(in root: AXUIElement) -> AXUIElement? {
@@ -189,6 +201,49 @@ enum SystemControlCenter {
                   let bounds = window[kCGWindowBounds as String] as? [String: Any] else { return false }
             return (bounds["Height"] as? CGFloat ?? 0) > 100
         }
+    }
+}
+
+/// A system shortcut as set in System Settings > Keyboard.
+struct KeyboardShortcut: Equatable {
+    var key: CGKeyCode
+    var modifiers: CGEventFlags
+
+    /// Globe-C unless the user changed it, `nil` if they turned it off.
+    static var controlCenter: KeyboardShortcut? {
+        let saved = UserDefaults(suiteName: "com.apple.symbolichotkeys")?.dictionary(forKey: "AppleSymbolicHotKeys")
+        return KeyboardShortcut(saved: saved?["211"], default: KeyboardShortcut(key: 8, modifiers: .maskSecondaryFn))
+    }
+
+    init(key: CGKeyCode, modifiers: CGEventFlags) {
+        self.key = key
+        self.modifiers = modifiers
+    }
+
+    /// `saved` holds the character, the key and the modifiers. It is missing while the default is in use.
+    init?(saved: Any?, default standard: KeyboardShortcut) {
+        guard let saved = saved as? [String: Any] else {
+            self = standard
+            return
+        }
+        guard saved["enabled"] as? Bool != false else { return nil }
+        let parameters = (saved["value"] as? [String: Any])?["parameters"] as? [Int] ?? []
+        guard parameters.count == 3, let key = CGKeyCode(exactly: parameters[1]), let modifiers = UInt64(exactly: parameters[2]) else {
+            self = standard
+            return
+        }
+        self.init(key: key, modifiers: CGEventFlags(rawValue: modifiers))
+    }
+
+    func press() -> Bool {
+        let source = CGEventSource(stateID: .hidSystemState)
+        guard let down = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false) else { return false }
+        for event in [down, up] {
+            event.flags = modifiers
+            event.post(tap: .cghidEventTap)
+        }
+        return true
     }
 }
 
