@@ -10,17 +10,20 @@ final class MenuPanelController {
     private let state: AppState
     private var panel: MenuPanel?
     private var clickMonitor: Any?
-    private var observers: [any NSObjectProtocol] = []
+    /// The app whose menus are in the menu bar. TuneBar has none, so this is the app under the menu.
+    private var menuBarOwner: NSRunningApplication?
+    private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
 
     init(state: AppState) {
         self.state = state
     }
 
-    /// Opens the menu where Control Center was: in the top right corner of the screen with the pointer.
+    /// Opens the menu near where Control Center was: at the top right of the screen with the pointer.
     func show() {
         close()
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? .main else { return }
 
+        menuBarOwner = NSWorkspace.shared.menuBarOwningApplication
         // The content animates only while it is marked as visible.
         state.setPopoverVisible(true, in: .controlCenter)
         let panel = MenuPanel(state: state, screen: screen) { [weak self] in self?.close() }
@@ -37,13 +40,13 @@ final class MenuPanelController {
         self.panel = nil
         clickMonitor.map(NSEvent.removeMonitor)
         clickMonitor = nil
-        observers.forEach(NotificationCenter.default.removeObserver)
+        observers.forEach { $0.center.removeObserver($0.token) }
         observers = []
         panel.orderOut(nil)
         state.setPopoverVisible(false, in: .controlCenter)
     }
 
-    /// Closes like a menu: on a click in another app, when another app comes forward,
+    /// Closes like a menu: on a click in another app, when a different app comes forward,
     /// and when another TuneBar window, such as Settings, takes over.
     private func closeWhenLeaving(_ panel: MenuPanel) {
         clickMonitor = NSEvent.addGlobalMonitorForEvents(
@@ -51,18 +54,33 @@ final class MenuPanelController {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.close() }
         }
-        let center = NotificationCenter.default
-        observers = [
-            center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.close() }
-            },
-            center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self, let key = NSApp.keyWindow, !key.isInside(self.panel) else { return }
-                    self.close()
-                }
-            },
-        ]
+        observe(NSWorkspace.didActivateApplicationNotification, in: NSWorkspace.shared.notificationCenter) { [weak self] in
+            self?.otherAppCameForward()
+        }
+        observe(NSWindow.didBecomeKeyNotification, in: .default) { [weak self] in
+            guard let self, let key = NSApp.keyWindow, !key.isInside(self.panel) else { return }
+            close()
+        }
+    }
+
+    private func observe(_ name: Notification.Name, in center: NotificationCenter, _ action: @escaping @MainActor () -> Void) {
+        let token = center.addObserver(forName: name, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { action() }
+        }
+        observers.append((center, token))
+    }
+
+    /// Over a full-screen app, the system brings that app forward without a click whenever its
+    /// menu bar slides in or out. The menu has to survive that, so only a different app closes it.
+    private func otherAppCameForward() {
+        let app = NSWorkspace.shared.frontmostApplication
+        guard let panel, app != .current else { return }
+        if let app, app == menuBarOwner {
+            // Keeps the Escape key working.
+            panel.makeKey()
+        } else {
+            close()
+        }
     }
 }
 
@@ -70,15 +88,20 @@ final class MenuPanelController {
 @available(macOS 26, *)
 private final class MenuPanel: NSPanel {
     private static let cornerRadius: CGFloat = 16
-    private static let screenMargin: CGFloat = 8
+    /// The distance from the menu bar and from the right edge of the screen.
+    private static let inset = NSSize(width: 24, height: 20)
+    /// Used where the screen does not tell, as over a full-screen app, where the menu bar is hidden.
+    private static let minimumMenuBarHeight: CGFloat = 32
 
     private let onClose: @MainActor () -> Void
     private let topRight: NSPoint
+    private var contentSize = CGSize.zero
 
     init(state: AppState, screen: NSScreen, onClose: @escaping @MainActor () -> Void) {
         self.onClose = onClose
         let area = screen.visibleFrame
-        topRight = NSPoint(x: area.maxX - Self.screenMargin, y: area.maxY - Self.screenMargin)
+        let menuBarHeight = max(screen.frame.maxY - area.maxY, screen.safeAreaInsets.top, Self.minimumMenuBarHeight)
+        topRight = NSPoint(x: area.maxX - Self.inset.width, y: screen.frame.maxY - menuBarHeight - Self.inset.height)
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
 
         title = "TuneBar"
@@ -94,9 +117,12 @@ private final class MenuPanel: NSPanel {
             .environment(state)
             .environment(\.closePopover, onClose)
             .fixedSize()
-            .onGeometryChange(for: CGSize.self, of: \.size) { [weak self] in self?.fit($0) }
+            .onGeometryChange(for: CGSize.self, of: \.size) { [weak self] in self?.contentSizeChanged(to: $0) }
+            // Until the window has caught up, the bottom is cut off and never the top.
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         let host = NSHostingView(rootView: content)
-        fit(host.fittingSize)
+        contentSize = host.fittingSize
+        fit()
         // From here on `fit` sets the size, which keeps the top edge in place when apps come and go.
         host.sizingOptions = []
         let glass = NSGlassEffectView()
@@ -110,9 +136,22 @@ private final class MenuPanel: NSPanel {
     /// The Escape key.
     override func cancelOperation(_ sender: Any?) { onClose() }
 
-    private func fit(_ size: CGSize) {
-        guard size.width > 0, size.height > 0, size != frame.size else { return }
-        setFrame(NSRect(origin: NSPoint(x: topRight.x - size.width, y: topRight.y - size.height), size: size), display: true)
+    /// Resizes after the current layout pass. SwiftUI reports the size in the middle of it, and
+    /// resizing the window right there makes it drop the pass and stop reporting sizes for good.
+    private func contentSizeChanged(to size: CGSize) {
+        guard size.width > 0, size.height > 0, size != contentSize else { return }
+        contentSize = size
+        DispatchQueue.main.async { [weak self] in self?.fit() }
+    }
+
+    /// Follows the content and keeps the top right corner in place.
+    private func fit() {
+        guard contentSize != frame.size else { return }
+        setFrame(
+            NSRect(origin: NSPoint(x: topRight.x - contentSize.width, y: topRight.y - contentSize.height), size: contentSize),
+            display: true
+        )
+        invalidateShadow()
     }
 }
 
