@@ -19,7 +19,8 @@ final class MenuPanelController {
     }
 
     /// Opens the menu near where Control Center was: at the top right of the screen with the pointer.
-    func show() {
+    /// With `module` it opens under that part of Control Center, which stays open if the system allows it.
+    func show(under module: NSRect? = nil) {
         // One click in Control Center can ask twice: it opens the app and sends the command.
         guard panel == nil else { return }
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? .main else { return }
@@ -27,11 +28,11 @@ final class MenuPanelController {
         menuBarOwner = NSWorkspace.shared.menuBarOwningApplication
         // The content animates only while it is marked as visible.
         state.setPopoverVisible(true, in: .controlCenter)
-        let panel = MenuPanel(state: state, screen: screen) { [weak self] in self?.close() }
+        let panel = MenuPanel(state: state, screen: screen, module: module) { [weak self] in self?.close() }
         self.panel = panel
         // Without this the panel has no keyboard when TuneBar was in the background. The plain
         // activate() is refused then, as in `OpenSettingsButton`.
-        NSApp.activate(ignoringOtherApps: true)
+        if module == nil { NSApp.activate(ignoringOtherApps: true) }
         panel.fadeIn()
         closeWhenLeaving(panel)
     }
@@ -97,6 +98,7 @@ private final class MenuPanel: NSPanel {
     /// Used where the screen does not tell, as over a full-screen app, where the menu bar is hidden.
     private static let minimumMenuBarHeight: CGFloat = 32
 
+    private static let moduleGap: CGFloat = 8
     private static let fadeInDuration: TimeInterval = 0.12
     private static let fadeOutDuration: TimeInterval = 0.1
 
@@ -104,11 +106,19 @@ private final class MenuPanel: NSPanel {
     private let topRight: NSPoint
     private var contentSize = CGSize.zero
 
-    init(state: AppState, screen: NSScreen, onClose: @escaping @MainActor () -> Void) {
+    init(state: AppState, screen: NSScreen, module: NSRect?, onClose: @escaping @MainActor () -> Void) {
         self.onClose = onClose
         let area = screen.visibleFrame
         let menuBarHeight = max(screen.frame.maxY - area.maxY, screen.safeAreaInsets.top, Self.minimumMenuBarHeight)
-        topRight = NSPoint(x: area.maxX - Self.inset.width, y: screen.frame.maxY - menuBarHeight - Self.inset.height)
+        if let module {
+            let lowestTop = area.minY + Metrics.popoverMaxHeight + Self.moduleGap
+            topRight = NSPoint(
+                x: min(module.midX + Metrics.popoverWidth / 2, area.maxX - Self.moduleGap),
+                y: max(module.minY - Self.moduleGap, lowestTop)
+            )
+        } else {
+            topRight = NSPoint(x: area.maxX - Self.inset.width, y: screen.frame.maxY - menuBarHeight - Self.inset.height)
+        }
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
 
         title = "TuneBar"
@@ -117,7 +127,8 @@ private final class MenuPanel: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
-        level = .popUpMenu
+        // Control Center has to stay below it.
+        level = module == nil ? .popUpMenu : .screenSaver
         animationBehavior = .none
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
