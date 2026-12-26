@@ -34,6 +34,10 @@
 - **Profiles** — Save and switch output, input, Mic Lock, and per-app settings in one click.
 - **Control Center controls** — A button that opens the full TuneBar menu, native toggles for microphone mute and Mic Lock, and profile switching (requires macOS 26 or later).
 
+### Adding TuneBar to Control Center
+
+Open Control Center, click **Edit Controls**, search for **TuneBar**, and drag the control you want into place. The **TuneBar** control opens the full menu.
+
 ### Shortcuts and Gestures
 
 - **Scroll on the menu bar icon** — Change master output volume.
