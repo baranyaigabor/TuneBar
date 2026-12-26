@@ -5,11 +5,30 @@ import WidgetKit
 @main
 struct TuneBarControlBundle: WidgetBundle {
     var body: some Widget {
+        MenuControl()
         MicMuteControl()
         MicLockControl()
         ProfileControl()
     }
 }
+
+// MARK: Menu
+
+/// Opens the whole TuneBar menu, as a click on the menu bar icon does.
+struct MenuControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: SharedControlKind.menu) {
+            ControlWidgetButton(action: ShowMenuIntent()) {
+                Label("TuneBar", systemImage: "slider.horizontal.3")
+                    .controlWidgetActionHint("Open TuneBar")
+            }
+        }
+        .displayName("TuneBar")
+        .description("Open the TuneBar menu.")
+    }
+}
+
+// MARK: Toggles
 
 /// What a toggle shows. While TuneBar is closed nothing is muted or locked by it, so the toggle is off and says why.
 struct ToggleState {

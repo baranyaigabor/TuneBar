@@ -19,7 +19,15 @@ targets:
   TuneBar:
     type: application
     platform: macOS
-    sources: [App, AudioEngine, Core, Persistence, UI, Assets]
+    sources:
+      - App
+      - AudioEngine
+      - Core
+      - Persistence
+      - UI
+      - Assets
+      # An intent that brings the app forward has to be in the app as well as in the extension.
+      - ControlCenterWidget/ShowMenuIntent.swift
     dependencies:
       - target: ControlCenterWidget
     info:
@@ -70,7 +78,7 @@ targets:
       - Core
       - Persistence
       - path: App
-        excludes: [TuneBarApp.swift]
+        excludes: [AppDelegate.swift, MenuPanel.swift, TuneBarApp.swift]
     info:
       path: build/Generated/TuneBarTests-Info.plist
     settings:
