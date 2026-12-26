@@ -32,7 +32,7 @@
 - **Mic Lock** — Keeps your chosen microphone selected when Bluetooth headphones connect, so they stay in high-quality audio mode.
 - **Device priority lists** — Order preferred outputs and inputs with optional automatic switching (off by default).
 - **Profiles** — Save and switch output, input, Mic Lock, and per-app settings in one click.
-- **Control Center controls** — Native toggles for microphone mute and Mic Lock, plus profile switching (requires macOS 26 or later).
+- **Control Center controls** — A button that opens the full TuneBar menu, native toggles for microphone mute and Mic Lock, and profile switching (requires macOS 26 or later).
 
 ### Shortcuts and Gestures
 
