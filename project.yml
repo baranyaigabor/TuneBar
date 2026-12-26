@@ -82,7 +82,7 @@ targets:
       - Core
       - Persistence
       - path: App
-        excludes: [AppDelegate.swift, MenuPanel.swift, SoundArrowInput.swift, TuneBarApp.swift]
+        excludes: [AppDelegate.swift, MenuPanel.swift, TuneBarApp.swift]
     info:
       path: build/Generated/TuneBarTests-Info.plist
     settings:

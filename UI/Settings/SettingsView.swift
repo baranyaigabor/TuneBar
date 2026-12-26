@@ -48,20 +48,20 @@ private struct GeneralSettings: View {
             } footer: {
                 Text(iconNote).foregroundStyle(.secondary)
             }
-            if #available(macOS 26, *) { soundArrow }
+            if #available(macOS 26, *) { soundModule }
         }
         .formStyle(.grouped)
         // The user can also change this in System Settings.
         .onAppear { state.refreshLaunchesAtLogin() }
     }
 
-    private var soundArrow: some View {
+    private var soundModule: some View {
         Section {
-            Toggle("Open TuneBar with the arrow of Sound in Control Center", isOn: Binding(
-                get: { state.opensFromSoundArrow },
-                set: { state.setOpensFromSoundArrow($0) }
+            Toggle("Open TuneBar from Sound in Control Center", isOn: Binding(
+                get: { state.opensFromSoundModule },
+                set: { state.setOpensFromSoundModule($0) }
             ))
-            if state.soundArrowNeedsPermission {
+            if state.soundModuleNeedsPermission {
                 LabeledContent("Allow TuneBar under Accessibility") {
                     Button("Open System Settings…") {
                         if let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility") {
@@ -73,7 +73,7 @@ private struct GeneralSettings: View {
         } header: {
             Text("Experimental")
         } footer: {
-            Text("TuneBar checks where you click to recognize the arrow. A macOS update can stop this from working.")
+            Text("TuneBar opens instead of the macOS Sound panel. The slider and AirPlay stay the same. To do this, TuneBar checks where you click. A macOS update can stop this from working.")
                 .foregroundStyle(.secondary)
         }
     }

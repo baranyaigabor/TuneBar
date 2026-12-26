@@ -19,8 +19,8 @@ final class MenuPanelController {
     }
 
     /// Opens the menu near where Control Center was: at the top right of the screen with the pointer.
-    /// With `module` it opens under that part of Control Center, which stays open if the system allows it.
-    func show(under module: NSRect? = nil) {
+    /// From the Sound `module` of Control Center it opens where the system's own Sound panel would.
+    func show(from module: NSRect? = nil) {
         // One click in Control Center can ask twice: it opens the app and sends the command.
         guard panel == nil else { return }
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? .main else { return }
@@ -32,6 +32,7 @@ final class MenuPanelController {
         self.panel = panel
         // Without this the panel has no keyboard when TuneBar was in the background. The plain
         // activate() is refused then, as in `OpenSettingsButton`.
+        // Over Control Center the panel gets the keyboard by itself, and Control Center closes.
         if module == nil { NSApp.activate(ignoringOtherApps: true) }
         panel.fadeIn()
         closeWhenLeaving(panel)
@@ -98,7 +99,9 @@ private final class MenuPanel: NSPanel {
     /// Used where the screen does not tell, as over a full-screen app, where the menu bar is hidden.
     private static let minimumMenuBarHeight: CGFloat = 32
 
-    private static let moduleGap: CGFloat = 8
+    /// Where macOS puts its Sound panel, measured on macOS 27: this far from the screen edge and the
+    /// menu bar. It also reaches past the module by as much as it is away from the menu bar.
+    private static let soundPanelInset = NSSize(width: 8, height: 6)
     private static let fadeInDuration: TimeInterval = 0.12
     private static let fadeOutDuration: TimeInterval = 0.1
 
@@ -111,10 +114,9 @@ private final class MenuPanel: NSPanel {
         let area = screen.visibleFrame
         let menuBarHeight = max(screen.frame.maxY - area.maxY, screen.safeAreaInsets.top, Self.minimumMenuBarHeight)
         if let module {
-            let lowestTop = area.minY + Metrics.popoverMaxHeight + Self.moduleGap
             topRight = NSPoint(
-                x: min(module.midX + Metrics.popoverWidth / 2, area.maxX - Self.moduleGap),
-                y: max(module.minY - Self.moduleGap, lowestTop)
+                x: min(module.maxX + Self.soundPanelInset.height, area.maxX - Self.soundPanelInset.width),
+                y: screen.frame.maxY - menuBarHeight - Self.soundPanelInset.height
             )
         } else {
             topRight = NSPoint(x: area.maxX - Self.inset.width, y: screen.frame.maxY - menuBarHeight - Self.inset.height)
