@@ -12,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if #available(macOS 26, *) {
             let menu = MenuPanelController(state: state)
             state.showMenu = { menu.show() }
+            // Later than the launch itself, which has more urgent work.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { menu.prepare() }
             soundModuleInput = SoundModuleInput(state: state) { menu.show(from: $0) }
         }
         state.start()

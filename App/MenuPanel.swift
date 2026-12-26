@@ -8,7 +8,13 @@ import SwiftUI
 @MainActor
 final class MenuPanelController {
     private let state: AppState
-    private var panel: MenuPanel?
+    /// Kept between openings, because building the menu takes long enough to be seen.
+    private lazy var panel = MenuPanel(
+        state: state,
+        onClose: { [weak self] in self?.close() },
+        onGoBack: { [weak self] in self?.goBack() }
+    )
+    private var isOpen = false
     private var clickMonitor: Any?
     /// The app whose menus are in the menu bar. TuneBar has none, so this is the app under the menu.
     private var menuBarOwner: NSRunningApplication?
@@ -18,66 +24,69 @@ final class MenuPanelController {
         self.state = state
     }
 
+    /// Builds the menu ahead of the first opening.
+    func prepare() {
+        _ = panel
+    }
+
     /// Opens the menu near where Control Center was: at the top right of the screen with the pointer.
     /// From the Sound `module` of Control Center it opens where the system's own Sound panel would.
     func show(from module: NSRect? = nil) {
         // One click in Control Center can ask twice: it opens the app and sends the command.
-        guard panel == nil else { return }
+        guard !isOpen else { return }
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? .main else { return }
 
+        isOpen = true
         menuBarOwner = NSWorkspace.shared.menuBarOwningApplication
-        // The content animates only while it is marked as visible.
-        state.setPopoverVisible(true, in: .controlCenter)
-        let panel = MenuPanel(
-            state: state, screen: screen, module: module,
-            onClose: { [weak self] in self?.close() },
-            onGoBack: { [weak self] in self?.goBack() }
-        )
-        self.panel = panel
         // Without this the panel has no keyboard when TuneBar was in the background. The plain
         // activate() is refused then, as in `OpenSettingsButton`.
         // Over Control Center the panel gets the keyboard by itself, and Control Center closes.
         if module == nil { NSApp.activate(ignoringOtherApps: true) }
-        panel.open()
-        closeWhenLeaving(panel)
+        panel.open(on: screen, from: module) { [weak self] in
+            // Starts the microphone meter, which would make the motion stutter.
+            guard let self, isOpen else { return }
+            state.setPopoverVisible(true, in: .controlCenter)
+        }
+        closeWhenLeaving()
     }
 
     func close() {
-        take()?.fadeOut { [weak self] in self?.markAsClosed() }
+        guard isOpen else { return }
+        stopFollowing()
+        panel.fadeOut { [weak self] in self?.markAsClosed() }
     }
 
     /// Returns to Control Center, as a click on the title of its own Sound panel does.
     private func goBack() {
-        guard let panel = take() else { return }
-        Task { [weak self] in
-            async let isOpen = SystemControlCenter.open()
+        guard isOpen, panel.canGoBack else { return }
+        stopFollowing()
+        Task {
+            async let isBack = SystemControlCenter.open()
             await panel.shrinkIntoModule()
-            // The module takes over from here. Without it there is nothing to wait for.
-            _ = await isOpen
-            panel.fadeOut { self?.markAsClosed() }
+            // The module takes over from here. If it does not come, there is nothing to wait for.
+            _ = await isBack
+            guard !isOpen else { return }
+            panel.fadeOut { self.markAsClosed() }
         }
     }
 
     private func markAsClosed() {
         // The menu may have been opened again in the meantime.
-        guard panel == nil else { return }
+        guard !isOpen else { return }
         state.setPopoverVisible(false, in: .controlCenter)
     }
 
-    /// Stops following the panel, which is about to disappear.
-    private func take() -> MenuPanel? {
-        guard let panel else { return nil }
-        self.panel = nil
+    private func stopFollowing() {
+        isOpen = false
         clickMonitor.map(NSEvent.removeMonitor)
         clickMonitor = nil
         observers.forEach { $0.center.removeObserver($0.token) }
         observers = []
-        return panel
     }
 
     /// Closes like a menu: on a click in another app, when a different app comes forward,
     /// and when another TuneBar window, such as Settings, takes over.
-    private func closeWhenLeaving(_ panel: MenuPanel) {
+    private func closeWhenLeaving() {
         clickMonitor = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         ) { [weak self] _ in
@@ -103,7 +112,7 @@ final class MenuPanelController {
     /// menu bar slides in or out. The menu has to survive that, so only a different app closes it.
     private func otherAppCameForward() {
         let app = NSWorkspace.shared.frontmostApplication
-        guard let panel, app != .current else { return }
+        guard isOpen, app != .current else { return }
         if let app, app == menuBarOwner {
             // Keeps the Escape key working.
             panel.makeKey()
@@ -127,47 +136,39 @@ private final class MenuPanel: NSPanel {
     private static let minimumMenuBarHeight: CGFloat = 32
 
     private let onClose: @MainActor () -> Void
-    private let targetScreen: NSScreen
-    private let topRight: NSPoint
+    private var targetScreen: NSScreen?
+    private var topRight = NSPoint.zero
     private var contentSize = CGSize.zero
     private let glass = NSGlassEffectView()
     private let content: NSView
+    private let measureContent: () -> CGSize
     private let animator = PanelAnimator()
-    /// The Sound module that the panel grows out of, and a picture of what it shows.
-    private let module: (frame: NSRect, image: NSView)?
+    /// The Sound module that the panel grows out of.
+    private var module: NSRect?
+    /// A picture of what that module shows.
+    private let moduleImage: NSView
     /// 1 while the panel looks like the module, 0 when it is the menu.
     private var likeModule: CGFloat = 0
+    private var shrinking: CheckedContinuation<Void, Never>?
 
-    init(
-        state: AppState, screen: NSScreen, module: NSRect?,
-        onClose: @escaping @MainActor () -> Void, onGoBack: @escaping @MainActor () -> Void
-    ) {
+    init(state: AppState, onClose: @escaping @MainActor () -> Void, onGoBack: @escaping @MainActor () -> Void) {
         self.onClose = onClose
-        targetScreen = screen
-        let area = screen.visibleFrame
-        let menuBarHeight = max(screen.frame.maxY - area.maxY, screen.safeAreaInsets.top, Self.minimumMenuBarHeight)
-        if let module {
-            topRight = NSPoint(
-                x: min(module.maxX + Self.soundPanelInset.height, area.maxX - Self.soundPanelInset.width),
-                y: screen.frame.maxY - menuBarHeight - Self.soundPanelInset.height
-            )
-            self.module = (module, NSHostingView(rootView: SoundModuleImage().environment(state)))
-        } else {
-            topRight = NSPoint(x: area.maxX - Self.inset.width, y: screen.frame.maxY - menuBarHeight - Self.inset.height)
-            self.module = nil
-        }
-
         var sizeChanged: (CGSize) -> Void = { _ in }
         let host = NSHostingView(rootView: ControlCenterPopover()
             .environment(state)
             .environment(\.closePopover, onClose)
-            .environment(\.goBackToControlCenter, module == nil ? nil : onGoBack)
+            .environment(\.goBackToControlCenter, onGoBack)
             .fixedSize()
             .onGeometryChange(for: CGSize.self, of: \.size) { sizeChanged($0) }
             // Until the window has caught up, the bottom is cut off and never the top.
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top))
-        contentSize = host.fittingSize
+        measureContent = {
+            host.sizingOptions = .intrinsicContentSize
+            defer { host.sizingOptions = [] }
+            return host.fittingSize
+        }
         content = host
+        moduleImage = NSHostingView(rootView: SoundModuleImage().environment(state))
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         sizeChanged = { [weak self] in self?.contentSizeChanged(to: $0) }
 
@@ -177,20 +178,18 @@ private final class MenuPanel: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
-        // Control Center has to stay below it.
-        level = module == nil ? .popUpMenu : .screenSaver
         animationBehavior = .none
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
-        // From here on `fit` sets the size, which keeps the top edge in place when apps come and go.
-        host.sizingOptions = []
+        // `fit` sets the size, which keeps the top edge in place when apps come and go.
+        contentSize = measureContent()
         // Placed by hand, so the content keeps its size while the glass around it grows.
         let clip = NSView()
         clip.wantsLayer = true
         clip.layer?.masksToBounds = true
         clip.layer?.cornerCurve = .continuous
         clip.addSubview(host)
-        if let image = self.module?.image { clip.addSubview(image) }
+        clip.addSubview(moduleImage)
         glass.contentView = clip
         contentView = glass
         fit()
@@ -201,41 +200,82 @@ private final class MenuPanel: NSPanel {
     /// The Escape key.
     override func cancelOperation(_ sender: Any?) { onClose() }
 
-    /// Grows out of the Sound module, or fades in when it was not opened from there.
-    func open() {
+    /// True when it was opened from the Sound module, which it can then shrink back into.
+    var canGoBack: Bool { module != nil }
+
+    /// Grows out of the Sound `module`, or fades in when there is none.
+    func open(on screen: NSScreen, from module: NSRect?, completion: @escaping @MainActor () -> Void) {
+        // It may be on its way back.
+        finishShrinking()
+        targetScreen = screen
+        self.module = module
+        topRight = Self.topRight(on: screen, from: module)
+        // Control Center has to stay below it.
+        level = module == nil ? .popUpMenu : .screenSaver
+        ignoresMouseEvents = false
+        // Hidden views are not laid out, so the size may be from the last time.
+        contentSize = measureContent()
+
         let morphs = module != nil && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        likeModule = morphs ? 1 : 0
-        alphaValue = morphs ? 1 : 0
+        // While it still disappears it turns around where it is.
+        let startLikeModule: CGFloat = morphs ? (isVisible ? likeModule : 1) : 0
+        let startAlpha: CGFloat = isVisible ? alphaValue : morphs ? 1 : 0
+        likeModule = startLikeModule
+        alphaValue = startAlpha
         fit()
         makeKeyAndOrderFront(nil)
         // With keyboard navigation on, the system selects a control at once. Tab still does, on request.
         makeFirstResponder(nil)
-        if morphs {
-            animator.run(.morph, on: targetScreen) { [weak self] in self?.setLikeModule($0) }
-        } else {
-            animator.run(.fade, on: targetScreen) { [weak self] in self?.alphaValue = 1 - $0 }
-        }
+        animator.run(morphs ? .morph : .fade, on: screen, step: { [weak self] left in
+            guard let self else { return }
+            alphaValue = 1 - left * (1 - startAlpha)
+            if morphs { setLikeModule(left * startLikeModule) }
+        }, completion: completion)
     }
 
-    /// The way back of `open()`. Takes no more clicks from here on.
+    private static func topRight(on screen: NSScreen, from module: NSRect?) -> NSPoint {
+        let area = screen.visibleFrame
+        let menuBarHeight = max(screen.frame.maxY - area.maxY, screen.safeAreaInsets.top, minimumMenuBarHeight)
+        let menuBarBottom = screen.frame.maxY - menuBarHeight
+        guard let module else { return NSPoint(x: area.maxX - inset.width, y: menuBarBottom - inset.height) }
+        return NSPoint(
+            x: min(module.maxX + soundPanelInset.height, area.maxX - soundPanelInset.width),
+            y: menuBarBottom - soundPanelInset.height
+        )
+    }
+
+    /// The way back of `open()`. Returns when the panel is as good as there, while it still moves
+    /// the last points, so that it can fade out at the same time. Takes no more clicks from here on.
     func shrinkIntoModule() async {
         ignoresMouseEvents = true
         guard module != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         let start = likeModule
         await withCheckedContinuation { continuation in
+            shrinking = continuation
             animator.run(.morph, on: targetScreen) { [weak self] left in
                 self?.setLikeModule(1 - left * (1 - start))
-            } completion: {
-                continuation.resume()
+                if left < 0.03 { self?.finishShrinking() }
             }
         }
+    }
+
+    private func finishShrinking() {
+        shrinking?.resume()
+        shrinking = nil
     }
 
     /// Takes no more clicks while it disappears.
     func fadeOut(completion: @escaping @MainActor () -> Void) {
         ignoresMouseEvents = true
-        let start = alphaValue
-        animator.run(.fade, on: targetScreen) { [weak self] in self?.alphaValue = $0 * start } completion: { [weak self] in
+        let startAlpha = alphaValue
+        let startLikeModule = likeModule
+        // On the way back the rest of the shrinking goes on; otherwise the panel stays as it is.
+        let endLikeModule: CGFloat = likeModule > 0.9 ? 1 : likeModule
+        animator.run(.fade, on: targetScreen) { [weak self] left in
+            guard let self else { return }
+            alphaValue = left * startAlpha
+            if startLikeModule != endLikeModule { setLikeModule(endLikeModule + (startLikeModule - endLikeModule) * left) }
+        } completion: { [weak self] in
             self?.orderOut(nil)
             completion()
         }
@@ -258,7 +298,7 @@ private final class MenuPanel: NSPanel {
     /// Sound module everything is in between: the frame, the corners and the two contents.
     private func fit() {
         let menu = NSRect(x: topRight.x - contentSize.width, y: topRight.y - contentSize.height, width: contentSize.width, height: contentSize.height)
-        let frame = module.map { menu.moved(by: likeModule, to: $0.frame) } ?? menu
+        let frame = module.map { menu.moved(by: likeModule, to: $0) } ?? menu
         let radius = Self.cornerRadius + (Self.moduleCornerRadius - Self.cornerRadius) * likeModule
         glass.cornerRadius = radius
         glass.contentView?.layer?.cornerRadius = radius
@@ -271,11 +311,10 @@ private final class MenuPanel: NSPanel {
             width: contentSize.width, height: contentSize.height
         )
         content.alphaValue = 1 - likeModule
-        guard let image = module?.image else { return }
         let size = SoundModuleImage.size
-        image.frame = NSRect(x: (frame.width - size.width) / 2, y: (frame.height - size.height) / 2, width: size.width, height: size.height)
-        image.alphaValue = likeModule
-        image.isHidden = likeModule == 0
+        moduleImage.frame = NSRect(x: (frame.width - size.width) / 2, y: (frame.height - size.height) / 2, width: size.width, height: size.height)
+        moduleImage.alphaValue = likeModule
+        moduleImage.isHidden = likeModule == 0
     }
 }
 
