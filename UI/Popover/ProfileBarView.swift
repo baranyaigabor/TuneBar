@@ -4,6 +4,7 @@ import SwiftUI
 struct ProfileBarView: View {
     @Environment(AppState.self) private var state
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.goBackToControlCenter) private var goBack
     @State private var isNaming = false
     @State private var newName = ""
     @FocusState private var isNameFocused: Bool
@@ -29,6 +30,9 @@ struct ProfileBarView: View {
             }
         }
         .frame(height: 28)
+        .contentShape(Rectangle())
+        // Buttons take their own clicks first.
+        .onTapGesture { goBack?() }
     }
 
     private var chips: some View {
@@ -100,7 +104,7 @@ private struct ProfileChipStyle: ButtonStyle {
         configuration.label
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(isActive ? Color.black.opacity(0.8) : .primary)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 7)
             .frame(maxWidth: 160)
             .frame(height: 28)
             .background {

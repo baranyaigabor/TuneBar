@@ -1,7 +1,8 @@
 import SwiftUI
 
 enum Metrics {
-    static let popoverWidth: CGFloat = 328
+    /// As wide as the modules of Control Center.
+    static let popoverWidth: CGFloat = 292
     static let popoverMaxHeight: CGFloat = 560
     static let outerPadding: CGFloat = 12
     static let cardSpacing: CGFloat = 10

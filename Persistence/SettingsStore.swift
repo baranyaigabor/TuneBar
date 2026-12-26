@@ -9,6 +9,7 @@ struct StoredSettings: Codable, Equatable, Sendable {
     /// Every device seen so far, so disconnected ones keep their names in the priority lists.
     var knownDevices: [AudioDevice] = []
     var showsMenuBarIcon = true
+    var opensFromSoundModule = false
 }
 
 extension StoredSettings {
@@ -19,7 +20,8 @@ extension StoredSettings {
             isAutoSwitchEnabled: values.value(.isAutoSwitchEnabled, or: false),
             micLock: values.value(.micLock, or: MicLockConfiguration()),
             knownDevices: values.elements(.knownDevices),
-            showsMenuBarIcon: values.value(.showsMenuBarIcon, or: true)
+            showsMenuBarIcon: values.value(.showsMenuBarIcon, or: true),
+            opensFromSoundModule: values.value(.opensFromSoundModule, or: false)
         )
     }
 }

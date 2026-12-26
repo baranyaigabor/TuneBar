@@ -26,6 +26,7 @@ struct SettingsView: View {
 
 private struct GeneralSettings: View {
     @Environment(AppState.self) private var state
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         Form {
@@ -47,10 +48,34 @@ private struct GeneralSettings: View {
             } footer: {
                 Text(iconNote).foregroundStyle(.secondary)
             }
+            if #available(macOS 26, *) { soundModule }
         }
         .formStyle(.grouped)
         // The user can also change this in System Settings.
         .onAppear { state.refreshLaunchesAtLogin() }
+    }
+
+    private var soundModule: some View {
+        Section {
+            Toggle("Open TuneBar from Sound in Control Center", isOn: Binding(
+                get: { state.opensFromSoundModule },
+                set: { state.setOpensFromSoundModule($0) }
+            ))
+            if state.soundModuleNeedsPermission {
+                LabeledContent("Allow TuneBar under Accessibility") {
+                    Button("Open System Settings…") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility") {
+                            openURL(url)
+                        }
+                    }
+                }
+            }
+        } header: {
+            Text("Experimental")
+        } footer: {
+            Text("TuneBar opens instead of the macOS Sound panel. The slider and AirPlay stay the same. To do this, TuneBar checks where you click. A macOS update can stop this from working.")
+                .foregroundStyle(.secondary)
+        }
     }
 
     private var iconNote: LocalizedStringKey {

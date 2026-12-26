@@ -6,14 +6,19 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let state = AppState.live()
     private(set) lazy var statusItemInput = StatusItemInput(state: state)
+    private var soundModuleInput: SoundModuleInput?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if #available(macOS 26, *) {
             let menu = MenuPanelController(state: state)
             state.showMenu = { menu.show() }
+            // Later than the launch itself, which has more urgent work.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { menu.prepare() }
+            soundModuleInput = SoundModuleInput(state: state) { menu.show(from: $0) }
         }
         state.start()
         statusItemInput.start()
+        soundModuleInput?.start()
     }
 
     /// Opening TuneBar again is the way back in while its menu bar icon is hidden.
@@ -28,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        soundModuleInput?.stop()
         statusItemInput.stop()
         state.stop()
     }

@@ -475,6 +475,12 @@ final class AppState {
         stores.settings.value.showsMenuBarIcon = shows
     }
 
+    /// Experimental: the Sound module in Control Center opens the menu instead of its own panel.
+    var opensFromSoundModule: Bool { stores.settings.value.opensFromSoundModule }
+    func setOpensFromSoundModule(_ opens: Bool) { stores.settings.value.opensFromSoundModule = opens }
+    /// True while the option waits for the Accessibility permission. Set by `SoundModuleInput`.
+    var soundModuleNeedsPermission = false
+
     /// The real status, which the user can also change in System Settings.
     private(set) var launchesAtLogin = false
     /// Why the last change failed, or `nil`.
