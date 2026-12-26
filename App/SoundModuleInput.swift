@@ -94,11 +94,9 @@ final class SoundModuleInput {
             logger.error("The system paused the event tap: \(type.rawValue, privacy: .public)")
             return false
         case .leftMouseDown:
-            let start = ContinuousClock.now
             // Control-click is for a context menu.
             guard !hasControl, let module = SoundModule.at(location), module.opensPanel(at: location) else { return false }
             keepsMouseUp = true
-            logger.notice("Sound module recognized in \((ContinuousClock.now - start) / .milliseconds(1), format: .fixed(precision: 0), privacy: .public) ms")
             let frame = module.frame.flippedForAppKit
             // Answer the event first; opening the menu takes longer than a tap may.
             DispatchQueue.main.async { [weak self] in self?.onClick(frame) }
@@ -156,17 +154,14 @@ enum SystemControlCenter {
         await Task.detached(priority: .userInitiated) {
             guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: SoundModule.controlCenterID).first else { return false }
             let processID = app.processIdentifier
-            let start = ContinuousClock.now
             if isOnScreen(processID) { return true }
             // Works over a full-screen app too, where the menu bar and its icons are hidden.
             if let shortcut = KeyboardShortcut.controlCenter, shortcut.press(), await appears(processID) {
-                logger.notice("Control Center opened with its shortcut after \((ContinuousClock.now - start) / .milliseconds(1), format: .fixed(precision: 0), privacy: .public) ms")
                 return true
             }
             let root = AXUIElementCreateApplication(processID)
             AXUIElementSetMessagingTimeout(root, 0.5)
             if let icon = icon(in: root), AXUIElementPerformAction(icon, kAXPressAction as CFString) == .success, await appears(processID) {
-                logger.notice("Control Center opened with its icon")
                 return true
             }
             logger.error("Control Center did not open")
