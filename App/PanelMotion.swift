@@ -1,5 +1,6 @@
 import AppKit
 import QuartzCore
+import os
 
 /// How the panels of Control Center move: a spring without overshoot. Fitted to a recording of
 /// macOS 27, frame by frame, because the system does not offer its own animation.
@@ -27,6 +28,8 @@ final class PanelAnimator: NSObject {
     private var motion = PanelMotion.fade
     private var step: (CGFloat) -> Void = { _ in }
     private var completion: () -> Void = {}
+    private var frames: [CFTimeInterval] = []
+    private let logger = Logger(subsystem: "com.baranyaigabor.tunebar", category: "motion")
 
     var isRunning: Bool { link != nil }
 
@@ -43,6 +46,7 @@ final class PanelAnimator: NSObject {
         self.step = step
         self.completion = completion
         start = CACurrentMediaTime()
+        frames = [start]
         step(1)
         let link = screen.displayLink(target: self, selector: #selector(tick))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
@@ -56,6 +60,7 @@ final class PanelAnimator: NSObject {
     }
 
     @objc private func tick(_ link: CADisplayLink) {
+        frames.append(CACurrentMediaTime())
         let time = link.targetTimestamp - start
         guard time >= motion.duration else {
             step(motion.remaining(after: time))
@@ -63,6 +68,8 @@ final class PanelAnimator: NSObject {
         }
         stop()
         step(0)
+        let longest = zip(frames.dropFirst(), frames).map { $0 - $1 }.max() ?? 0
+        logger.notice("\(String(describing: self.motion), privacy: .public): \(self.frames.count, privacy: .public) frames, longest gap \(Int(longest * 1000), privacy: .public) ms")
         let completion = completion
         step = { _ in }
         self.completion = {}

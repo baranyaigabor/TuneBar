@@ -37,6 +37,7 @@ final class MenuPanelController {
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? .main else { return }
 
         isOpen = true
+        if module != nil { MenuTracking.begin() }
         menuBarOwner = NSWorkspace.shared.menuBarOwningApplication
         // Without this the panel has no keyboard when TuneBar was in the background. The plain
         // activate() is refused then, as in `OpenSettingsButton`.
@@ -53,6 +54,7 @@ final class MenuPanelController {
     func close() {
         guard isOpen else { return }
         stopFollowing()
+        MenuTracking.end()
         panel.fadeOut { [weak self] in self?.markAsClosed() }
     }
 
@@ -65,7 +67,9 @@ final class MenuPanelController {
             await panel.shrinkIntoModule()
             // The module takes over from here. If it does not come, there is nothing to wait for.
             _ = await isBack
-            guard !isOpen else { return }
+            // Only now, because Control Center waits for a hidden menu bar before it shows.
+            MenuTracking.end()
+            guard !isOpen else { return MenuTracking.begin() }
             panel.fadeOut { self.markAsClosed() }
         }
     }
@@ -139,6 +143,8 @@ private final class MenuPanel: NSPanel {
     private var targetScreen: NSScreen?
     private var topRight = NSPoint.zero
     private var contentSize = CGSize.zero
+    /// Moves inside the window, which stays as it is while it is open. Resizing the window itself for
+    /// every frame makes the window server wait for the app each time.
     private let glass = NSGlassEffectView()
     private let content: NSView
     private let measureContent: () -> CGSize
@@ -191,8 +197,10 @@ private final class MenuPanel: NSPanel {
         clip.addSubview(host)
         clip.addSubview(moduleImage)
         glass.contentView = clip
-        contentView = glass
-        fit()
+        let space = OutsideView()
+        space.onClick = onClose
+        space.addSubview(glass)
+        contentView = space
     }
 
     /// Borderless windows refuse the keyboard by default, and the profile name field needs it.
@@ -222,6 +230,11 @@ private final class MenuPanel: NSPanel {
         let startAlpha: CGFloat = isVisible ? alphaValue : morphs ? 1 : 0
         likeModule = startLikeModule
         alphaValue = startAlpha
+        let highestMenu = NSRect(
+            x: topRight.x - contentSize.width, y: topRight.y - Metrics.popoverMaxHeight,
+            width: contentSize.width, height: Metrics.popoverMaxHeight
+        )
+        setFrame(module.map(highestMenu.union) ?? highestMenu, display: false)
         fit()
         makeKeyAndOrderFront(nil)
         // With keyboard navigation on, the system selects a control at once. Tab still does, on request.
@@ -287,7 +300,7 @@ private final class MenuPanel: NSPanel {
     }
 
     /// Resizes after the current layout pass. SwiftUI reports the size in the middle of it, and
-    /// resizing the window right there makes it drop the pass and stop reporting sizes for good.
+    /// resizing right there makes it drop the pass and stop reporting sizes for good.
     private func contentSizeChanged(to size: CGSize) {
         guard size.width > 0, size.height > 0, size != contentSize else { return }
         contentSize = size
@@ -302,10 +315,10 @@ private final class MenuPanel: NSPanel {
         let radius = Self.cornerRadius + (Self.moduleCornerRadius - Self.cornerRadius) * likeModule
         glass.cornerRadius = radius
         glass.contentView?.layer?.cornerRadius = radius
-        if frame != self.frame {
-            setFrame(frame, display: true)
-            invalidateShadow()
-        }
+        glass.frame = frame.offsetBy(dx: -self.frame.minX, dy: -self.frame.minY)
+        // The window server works the shadow out of the picture, too much for every frame.
+        hasShadow = likeModule == 0
+        if hasShadow { DispatchQueue.main.async { [weak self] in self?.invalidateShadow() } }
         content.frame = NSRect(
             x: (frame.width - contentSize.width) / 2, y: frame.height - contentSize.height,
             width: contentSize.width, height: contentSize.height
@@ -315,6 +328,34 @@ private final class MenuPanel: NSPanel {
         moduleImage.frame = NSRect(x: (frame.width - size.width) / 2, y: (frame.height - size.height) / 2, width: size.width, height: size.height)
         moduleImage.alphaValue = likeModule
         moduleImage.isHidden = likeModule == 0
+    }
+}
+
+/// The empty part of the window around the menu. A click there is a click beside the menu.
+private final class OutsideView: NSView {
+    var onClick: @MainActor () -> Void = {}
+
+    override func mouseDown(with event: NSEvent) { onClick() }
+    override func rightMouseDown(with event: NSEvent) { onClick() }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// Tells the system that a menu is open, as its own menus do. The menu bar of a full-screen app
+/// then stays, and Control Center can come back without waiting for it.
+@MainActor
+private enum MenuTracking {
+    private static var isActive = false
+
+    static func begin() { post("begin", when: !isActive, now: true) }
+    static func end() { post("end", when: isActive, now: false) }
+
+    private static func post(_ change: String, when isNeeded: Bool, now: Bool) {
+        guard isNeeded else { return }
+        isActive = now
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name("com.apple.HIToolbox.\(change)MenuTrackingNotification"),
+            object: String(ProcessInfo.processInfo.processIdentifier), userInfo: nil, deliverImmediately: true
+        )
     }
 }
 
