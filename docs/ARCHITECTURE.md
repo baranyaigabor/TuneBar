@@ -36,7 +36,7 @@ The Control Center button that opens the menu brings the app forward and sends `
 
 The app is not sandboxed; the extension is, as the system requires. They share a team-prefixed App Group.
 
-TuneBar uses two system functions that are not in the public headers: one reads the audio capture permission, because a tap without it is silent; the other finds the app that owns a helper process. If either is missing, no app is silenced: taps are not created, or helpers are listed separately.
+TuneBar uses three system functions that are not in the public headers. One keeps the menu bar of a full-screen app visible while the Control Center menu is open; without it the bar slides away. Another reads the audio capture permission, because a tap without it is silent; the third finds the app that owns a helper process. If either of the last two is missing, no app is silenced: taps are not created, or helpers are listed separately.
 
 ## Building
 

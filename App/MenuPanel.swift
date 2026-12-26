@@ -27,6 +27,7 @@ final class MenuPanelController {
     /// Builds the menu ahead of the first opening.
     func prepare() {
         _ = panel
+        FullScreenMenuBar.prepare()
     }
 
     /// Opens the menu near where Control Center was: at the top right of the screen with the pointer.
@@ -37,7 +38,7 @@ final class MenuPanelController {
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? .main else { return }
 
         isOpen = true
-        if module != nil { MenuTracking.begin() }
+        FullScreenMenuBar.hold()
         menuBarOwner = NSWorkspace.shared.menuBarOwningApplication
         // Without this the panel has no keyboard when TuneBar was in the background. The plain
         // activate() is refused then, as in `OpenSettingsButton`.
@@ -54,7 +55,7 @@ final class MenuPanelController {
     func close() {
         guard isOpen else { return }
         stopFollowing()
-        MenuTracking.end()
+        FullScreenMenuBar.release()
         panel.fadeOut { [weak self] in self?.markAsClosed() }
     }
 
@@ -68,8 +69,8 @@ final class MenuPanelController {
             // The module takes over from here. If it does not come, there is nothing to wait for.
             _ = await isBack
             // Only now, because Control Center waits for a hidden menu bar before it shows.
-            MenuTracking.end()
-            guard !isOpen else { return MenuTracking.begin() }
+            if !isOpen { FullScreenMenuBar.release() }
+            guard !isOpen else { return }
             panel.fadeOut { self.markAsClosed() }
         }
     }
@@ -183,7 +184,8 @@ private final class MenuPanel: NSPanel {
         hidesOnDeactivate = false
         isOpaque = false
         backgroundColor = .clear
-        hasShadow = true
+        // The window server draws it as an outline that stays behind when the glass moves.
+        hasShadow = false
         animationBehavior = .none
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
@@ -316,9 +318,6 @@ private final class MenuPanel: NSPanel {
         glass.cornerRadius = radius
         glass.contentView?.layer?.cornerRadius = radius
         glass.frame = frame.offsetBy(dx: -self.frame.minX, dy: -self.frame.minY)
-        // The window server works the shadow out of the picture, too much for every frame.
-        hasShadow = likeModule == 0
-        if hasShadow { DispatchQueue.main.async { [weak self] in self?.invalidateShadow() } }
         content.frame = NSRect(
             x: (frame.width - contentSize.width) / 2, y: frame.height - contentSize.height,
             width: contentSize.width, height: contentSize.height
@@ -340,22 +339,36 @@ private final class OutsideView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-/// Tells the system that a menu is open, as its own menus do. The menu bar of a full-screen app
-/// then stays, and Control Center can come back without waiting for it.
+/// Keeps the menu bar of a full-screen app in view, as the system does while a menu of its own is
+/// open. Control Center can then also come back without waiting for it. Elsewhere it does nothing.
 @MainActor
-private enum MenuTracking {
-    private static var isActive = false
+private enum FullScreenMenuBar {
+    private typealias Request = @convention(c) (
+        AnyClass, Selector, Bool, Bool, UnsafeMutablePointer<ObjCBool>?, @escaping @convention(block) () -> Void
+    ) -> Bool
 
-    static func begin() { post("begin", when: !isActive, now: true) }
-    static func end() { post("end", when: isActive, now: false) }
+    /// Not in the public headers. Without it the menu bar slides away under the menu.
+    private static let selector = NSSelectorFromString("_requestMenuBarVisibility:lock:alreadyInState:completionBlock:")
+    private static let request = class_getClassMethod(NSMenu.self, selector)
+        .map { unsafeBitCast(method_getImplementation($0), to: Request.self) }
+    /// The system counts requests, so each one needs its release.
+    private static var isHeld = false
 
-    private static func post(_ change: String, when isNeeded: Bool, now: Bool) {
-        guard isNeeded else { return }
-        isActive = now
-        DistributedNotificationCenter.default().postNotificationName(
-            Notification.Name("com.apple.HIToolbox.\(change)MenuTrackingNotification"),
-            object: String(ProcessInfo.processInfo.processIdentifier), userInfo: nil, deliverImmediately: true
-        )
+    /// The first request of an app only connects it to the menu bar and is lost otherwise.
+    /// Taken back at once, it shows nothing.
+    static func prepare() {
+        hold()
+        release()
+    }
+
+    static func hold() { set(true) }
+    static func release() { set(false) }
+
+    private static func set(_ hold: Bool) {
+        guard hold != isHeld, let request else { return }
+        isHeld = hold
+        var isAlready = ObjCBool(false)
+        _ = request(NSMenu.self, selector, hold, true, &isAlready) {}
     }
 }
 
