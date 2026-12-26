@@ -31,7 +31,7 @@ final class MenuPanelController {
         // Without this the panel has no keyboard when TuneBar was in the background. The plain
         // activate() is refused then, as in `OpenSettingsButton`.
         NSApp.activate(ignoringOtherApps: true)
-        panel.makeKeyAndOrderFront(nil)
+        panel.fadeIn()
         closeWhenLeaving(panel)
     }
 
@@ -42,8 +42,11 @@ final class MenuPanelController {
         clickMonitor = nil
         observers.forEach { $0.center.removeObserver($0.token) }
         observers = []
-        panel.orderOut(nil)
-        state.setPopoverVisible(false, in: .controlCenter)
+        panel.fadeOut { [weak self] in
+            // The menu may have been opened again in the meantime.
+            guard let self, self.panel == nil else { return }
+            state.setPopoverVisible(false, in: .controlCenter)
+        }
     }
 
     /// Closes like a menu: on a click in another app, when a different app comes forward,
@@ -93,6 +96,9 @@ private final class MenuPanel: NSPanel {
     /// Used where the screen does not tell, as over a full-screen app, where the menu bar is hidden.
     private static let minimumMenuBarHeight: CGFloat = 32
 
+    private static let fadeInDuration: TimeInterval = 0.12
+    private static let fadeOutDuration: TimeInterval = 0.1
+
     private let onClose: @MainActor () -> Void
     private let topRight: NSPoint
     private var contentSize = CGSize.zero
@@ -111,6 +117,7 @@ private final class MenuPanel: NSPanel {
         backgroundColor = .clear
         hasShadow = true
         level = .popUpMenu
+        animationBehavior = .none
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
         let content = ControlCenterPopover()
@@ -135,6 +142,31 @@ private final class MenuPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     /// The Escape key.
     override func cancelOperation(_ sender: Any?) { onClose() }
+
+    func fadeIn() {
+        alphaValue = 0
+        makeKeyAndOrderFront(nil)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Self.fadeInDuration
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animator().alphaValue = 1
+        }
+    }
+
+    /// Takes no more clicks while it disappears.
+    func fadeOut(completion: @escaping @MainActor () -> Void) {
+        ignoresMouseEvents = true
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Self.fadeOutDuration
+            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            animator().alphaValue = 0
+        } completionHandler: {
+            MainActor.assumeIsolated {
+                self.orderOut(nil)
+                completion()
+            }
+        }
+    }
 
     /// Resizes after the current layout pass. SwiftUI reports the size in the middle of it, and
     /// resizing the window right there makes it drop the pass and stop reporting sizes for good.
