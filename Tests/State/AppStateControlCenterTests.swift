@@ -64,6 +64,31 @@ import Testing
         await eventually { launch.shared.loadSnapshot().isMicMuted }
     }
 
+    @Test func theMenuOpensOnRequestAlsoRightAfterLaunch() async throws {
+        let launch = Launch(directory, starts: false)
+        let openings = Counter()
+        launch.state.showMenu = { openings.increment() }
+        try launch.shared.send(.showMenu)
+        launch.state.start()
+        #expect(openings.value == 1)
+        let result = try await launch.shared.deliver(.showMenu)
+        #expect(result != nil)
+        #expect(openings.value == 2)
+    }
+
+    @Test func movingBetweenTheTwoPopoversKeepsTheMeterRunning() {
+        let launch = Launch(directory)
+        launch.state.setPopoverVisible(true, in: .controlCenter)
+        // The new window can open before the old one reports that it closed.
+        launch.state.setPopoverVisible(true, in: .menuBar)
+        launch.state.setPopoverVisible(false, in: .controlCenter)
+        #expect(launch.state.isPopoverVisible)
+        #expect(launch.state.inputLevel != .silent)
+        launch.state.setPopoverVisible(false, in: .menuBar)
+        #expect(!launch.state.isPopoverVisible)
+        #expect(launch.state.inputLevel == .silent)
+    }
+
     @Test func commandWithNoEffectStillReloadsTheControl() async throws {
         let launch = Launch(directory)
         try launch.shared.send(.switchProfile(UUID()))

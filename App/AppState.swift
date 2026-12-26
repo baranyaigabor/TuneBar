@@ -2,6 +2,13 @@ import Foundation
 import Observation
 import os
 
+/// Where the popover can be open.
+enum PopoverPlace {
+    case menuBar
+    /// The window that the Control Center button opens.
+    case controlCenter
+}
+
 /// The single source of truth for the UI. Views read these properties and call these methods;
 /// they never talk to the audio engine or the stores directly.
 ///
@@ -24,7 +31,11 @@ final class AppState {
     private var recentlyPlaying: Set<String> = []
     @ObservationIgnored private var departures: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private let lingerTime: Duration
-    private(set) var isPopoverVisible = false
+    /// The windows that show the popover right now. Moving from one to the other can overlap.
+    private var visiblePopovers: Set<PopoverPlace> = []
+    var isPopoverVisible: Bool { !visiblePopovers.isEmpty }
+    /// Opens the popover without the menu bar icon. Set by the app before `start()`.
+    @ObservationIgnored var showMenu: @MainActor () -> Void = {}
     private let logger = Logger(subsystem: "com.baranyaigabor.tunebar", category: "state")
 
     /// The default stores are in memory, so previews and tests cannot reach the user's data.
@@ -233,10 +244,14 @@ final class AppState {
         return list + added
     }
 
-    /// Runs the input meter only while the popover is open.
-    func setPopoverVisible(_ visible: Bool) {
-        isPopoverVisible = visible
+    /// Runs the input meter only while the popover is open somewhere.
+    func setPopoverVisible(_ visible: Bool, in place: PopoverPlace = .menuBar) {
         if visible {
+            visiblePopovers.insert(place)
+        } else {
+            visiblePopovers.remove(place)
+        }
+        if isPopoverVisible {
             inputMeter.start()
             processController.refreshPermission()
             refreshLaunchesAtLogin()
@@ -441,6 +456,8 @@ final class AppState {
                 setMicLock(configuration)
             case .switchProfile(let id):
                 activateProfile(id: id)
+            case .showMenu:
+                showMenu()
             }
         }
         handledCommands = (handledCommands + commands.map(\.id)).suffix(20)

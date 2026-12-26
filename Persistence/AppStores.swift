@@ -21,7 +21,7 @@ struct AppStores {
         stores.loginItem = SystemLoginItem()
         stores.reloadControls = {
             guard #available(macOS 26, *) else { return }
-            for kind in SharedControlKind.all { ControlCenter.shared.reloadControls(ofKind: kind) }
+            for kind in SharedControlKind.stateful { ControlCenter.shared.reloadControls(ofKind: kind) }
         }
         return stores
     }
