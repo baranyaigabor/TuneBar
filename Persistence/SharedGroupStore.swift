@@ -31,6 +31,8 @@ enum SharedCommand: Codable, Equatable, Sendable {
     case setMicMuted(Bool)
     case setMicLock(Bool)
     case switchProfile(UUID)
+    /// Opens the same menu as the menu bar icon.
+    case showMenu
 }
 
 /// Darwin notification names. They carry no payload; read the store after receiving one.
@@ -46,7 +48,9 @@ enum SharedControlKind {
     static let micMute = "com.baranyaigabor.tunebar.controls.mic-mute"
     static let micLock = "com.baranyaigabor.tunebar.controls.mic-lock"
     static let profile = "com.baranyaigabor.tunebar.controls.profile"
-    static let all = [micMute, micLock, profile]
+    /// Only opens the menu. It shows no state, so it never needs a reload.
+    static let menu = "com.baranyaigabor.tunebar.controls.menu"
+    static let stateful = [micMute, micLock, profile]
 }
 
 /// Files in the App Group container: one snapshot, and one file per command.

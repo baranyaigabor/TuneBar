@@ -8,6 +8,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) lazy var statusItemInput = StatusItemInput(state: state)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if #available(macOS 26, *) {
+            let menu = MenuPanelController(state: state)
+            state.showMenu = { menu.show() }
+        }
         state.start()
         statusItemInput.start()
     }

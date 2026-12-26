@@ -50,16 +50,30 @@ private struct PopoverFooter: View {
     }
 }
 
+private struct ClosePopoverKey: EnvironmentKey {
+    static let defaultValue: @MainActor () -> Void = {}
+}
+
+extension EnvironmentValues {
+    /// Closes the popover where `dismiss` cannot, in a window that SwiftUI did not open.
+    var closePopover: @MainActor () -> Void {
+        get { self[ClosePopoverKey.self] }
+        set { self[ClosePopoverKey.self] = newValue }
+    }
+}
+
 /// Used in the popover and in the app menu, which provides the Command-comma shortcut.
 struct OpenSettingsButton: View {
     var iconOnly = false
 
     @Environment(\.openSettings) private var openSettings
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.closePopover) private var closePopover
 
     var body: some View {
         Button {
             dismiss()
+            closePopover()
             openSettings()
             // Closing the popover hands focus back to the previous app, and the plain
             // activate() is then refused, which leaves Settings behind other windows.
