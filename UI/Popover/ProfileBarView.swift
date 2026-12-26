@@ -104,7 +104,7 @@ private struct ProfileChipStyle: ButtonStyle {
         configuration.label
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(isActive ? Color.black.opacity(0.8) : .primary)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 7)
             .frame(maxWidth: 160)
             .frame(height: 28)
             .background {

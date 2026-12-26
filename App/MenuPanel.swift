@@ -134,9 +134,8 @@ private final class MenuPanel: NSPanel {
     private static let moduleCornerRadius: CGFloat = 24
     /// The distance from the menu bar and from the right edge of the screen.
     private static let inset = NSSize(width: 24, height: 20)
-    /// Where macOS puts its Sound panel, measured on macOS 27: this far from the screen edge and the
-    /// menu bar. It also reaches past the module by as much as it is away from the menu bar.
-    private static let soundPanelInset = NSSize(width: 8, height: 6)
+    /// How far below the menu bar macOS puts its Sound panel, measured on macOS 27.
+    private static let soundPanelTop: CGFloat = 6
     /// Used where the screen does not tell, as over a full-screen app, where the menu bar is hidden.
     private static let minimumMenuBarHeight: CGFloat = 32
 
@@ -253,10 +252,8 @@ private final class MenuPanel: NSPanel {
         let menuBarHeight = max(screen.frame.maxY - area.maxY, screen.safeAreaInsets.top, minimumMenuBarHeight)
         let menuBarBottom = screen.frame.maxY - menuBarHeight
         guard let module else { return NSPoint(x: area.maxX - inset.width, y: menuBarBottom - inset.height) }
-        return NSPoint(
-            x: min(module.maxX + soundPanelInset.height, area.maxX - soundPanelInset.width),
-            y: menuBarBottom - soundPanelInset.height
-        )
+        // As wide as the module, so both edges stay in line with Control Center.
+        return NSPoint(x: module.maxX, y: menuBarBottom - soundPanelTop)
     }
 
     /// The way back of `open()`. Returns when the panel is as good as there, while it still moves
