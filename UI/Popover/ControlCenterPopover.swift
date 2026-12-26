@@ -3,6 +3,7 @@ import SwiftUI
 /// The menu bar window. Everything keeps its height except the app mixer, which scrolls.
 struct ControlCenterPopover: View {
     @Environment(AppState.self) private var state
+    @Environment(\.goBackToControlCenter) private var goBack
 
     var body: some View {
         CappedHeightLayout(maxHeight: Metrics.popoverMaxHeight) {
@@ -14,10 +15,21 @@ struct ControlCenterPopover: View {
                 PopoverFooter()
             }
             .padding(Metrics.outerPadding)
+            .background(alignment: .top) { backArea }
         }
         .frame(width: Metrics.popoverWidth)
         // The window stays alive while closed; nobody sees the sliders follow the volume keys then.
         .transaction { if !state.isPopoverVisible { $0.disablesAnimations = true } }
+    }
+
+    /// The empty parts around the profiles, where the title of the system's own panels is.
+    @ViewBuilder private var backArea: some View {
+        if let goBack {
+            Color.clear
+                .frame(height: Metrics.outerPadding + ProfileBarView.height + Metrics.cardSpacing)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: goBack)
+        }
     }
 }
 
@@ -54,7 +66,17 @@ private struct ClosePopoverKey: EnvironmentKey {
     static let defaultValue: @MainActor () -> Void = {}
 }
 
+private struct GoBackKey: EnvironmentKey {
+    static let defaultValue: (@MainActor () -> Void)? = nil
+}
+
 extension EnvironmentValues {
+    /// Returns to Control Center, when the popover was opened from its Sound module.
+    var goBackToControlCenter: (@MainActor () -> Void)? {
+        get { self[GoBackKey.self] }
+        set { self[GoBackKey.self] = newValue }
+    }
+
     /// Closes the popover where `dismiss` cannot, in a window that SwiftUI did not open.
     var closePopover: @MainActor () -> Void {
         get { self[ClosePopoverKey.self] }

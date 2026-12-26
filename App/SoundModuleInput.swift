@@ -115,6 +115,8 @@ private let logger = Logger(subsystem: "com.baranyaigabor.tunebar", category: "s
 /// The Sound module, found through the accessibility tree of Control Center.
 /// All frames have their origin in the top left corner of the main screen.
 struct SoundModule: Equatable {
+    static let controlCenterID = "com.apple.controlcenter"
+
     var frame: CGRect
     /// The slider, the speaker buttons and the AirPlay button, which keep working as before.
     var controls: [CGRect]
@@ -125,7 +127,7 @@ struct SoundModule: Equatable {
     }
 
     @MainActor static func at(_ location: CGPoint) -> SoundModule? {
-        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.controlcenter").first else { return nil }
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: controlCenterID).first else { return nil }
         let root = AXUIElementCreateApplication(app.processIdentifier)
         // A click must never wait for a Control Center that does not answer.
         AXUIElementSetMessagingTimeout(root, 0.2)
@@ -134,10 +136,59 @@ struct SoundModule: Equatable {
         let path = Array(sequence(first: hit) { $0.element(kAXParentAttribute) }.prefix(8))
         guard let module = path.first(where: { $0.identifier == "module-Sound" }), let frame = module.frame else { return nil }
         // While the user edits Control Center, a press on a module starts to move it.
-        if path.last(where: { $0.role == kAXWindowRole })?.contains(depth: 4, where: { $0.identifier == "controlcenter-resize-grabber" }) == true {
+        if path.last(where: { $0.role == kAXWindowRole })?.first(depth: 4, where: { $0.identifier == "controlcenter-resize-grabber" }) != nil {
             return nil
         }
         return SoundModule(frame: frame, controls: module.controls(depth: 3))
+    }
+}
+
+/// Opens Control Center, which has no public way to do so. Needs the Accessibility permission.
+enum SystemControlCenter {
+    /// Returns true as soon as it is on screen, or false if it does not come.
+    static func open() async -> Bool {
+        // Asking another process can take a moment, and the menu is moving meanwhile.
+        await Task.detached(priority: .userInitiated) {
+            guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: SoundModule.controlCenterID).first else { return false }
+            if isOnScreen(app.processIdentifier) { return true }
+            let root = AXUIElementCreateApplication(app.processIdentifier)
+            AXUIElementSetMessagingTimeout(root, 0.5)
+            guard let icon = icon(in: root) else {
+                logger.error("Cannot find the menu bar icon of Control Center")
+                return false
+            }
+            let result = AXUIElementPerformAction(icon, kAXPressAction as CFString)
+            for _ in 0..<40 {
+                if isOnScreen(app.processIdentifier) { return true }
+                try? await Task.sleep(for: .milliseconds(15))
+            }
+            logger.error("Control Center did not open: \(result.rawValue, privacy: .public)")
+            return false
+        }.value
+    }
+
+    private static func icon(in root: AXUIElement) -> AXUIElement? {
+        let isIcon = { (element: AXUIElement) in element.identifier == "com.apple.menuextra.controlcenter" }
+        if let icon = root.element(kAXExtrasMenuBarAttribute)?.children.first(where: isIcon) { return icon }
+        if let icon = root.first(depth: 4, where: isIcon) { return icon }
+        // Its window is not always among the children, but it can be found by position.
+        let bounds = CGDisplayBounds(CGMainDisplayID())
+        for x in stride(from: bounds.maxX - 10, to: bounds.midX, by: -12) {
+            var hit: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(root, Float(x), Float(bounds.minY + 14), &hit) == .success, let hit else { continue }
+            if isIcon(hit) { return hit }
+        }
+        return nil
+    }
+
+    /// Its menu bar icons are windows too, so only a tall one counts.
+    private static func isOnScreen(_ processID: pid_t) -> Bool {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.contains { window in
+            guard window[kCGWindowOwnerPID as String] as? pid_t == processID,
+                  let bounds = window[kCGWindowBounds as String] as? [String: Any] else { return false }
+            return (bounds["Height"] as? CGFloat ?? 0) > 100
+        }
     }
 }
 
@@ -163,8 +214,12 @@ private extension AXUIElement {
 
     var role: String? { value(kAXRoleAttribute) as? String }
 
-    func contains(depth: Int, where matches: (AXUIElement) -> Bool) -> Bool {
-        children.contains { matches($0) || (depth > 1 && $0.contains(depth: depth - 1, where: matches)) }
+    func first(depth: Int, where matches: (AXUIElement) -> Bool) -> AXUIElement? {
+        for child in children {
+            if matches(child) { return child }
+            if depth > 1, let found = child.first(depth: depth - 1, where: matches) { return found }
+        }
+        return nil
     }
 
     /// Frames of everything inside that reacts to a click by itself.
