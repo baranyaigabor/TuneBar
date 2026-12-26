@@ -16,6 +16,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItemInput.start()
     }
 
+    /// Opening TuneBar again is the way back in while its menu bar icon is hidden.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard !state.showsMenuBarIcon else { return true }
+        if #available(macOS 26, *) {
+            state.showMenu()
+        } else {
+            state.setShowsMenuBarIcon(true)
+        }
+        return false
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         statusItemInput.stop()
         state.stop()
