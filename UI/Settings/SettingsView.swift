@@ -26,6 +26,7 @@ struct SettingsView: View {
 
 private struct GeneralSettings: View {
     @Environment(AppState.self) private var state
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         Form {
@@ -47,10 +48,34 @@ private struct GeneralSettings: View {
             } footer: {
                 Text(iconNote).foregroundStyle(.secondary)
             }
+            if #available(macOS 26, *) { soundArrow }
         }
         .formStyle(.grouped)
         // The user can also change this in System Settings.
         .onAppear { state.refreshLaunchesAtLogin() }
+    }
+
+    private var soundArrow: some View {
+        Section {
+            Toggle("Open TuneBar with the arrow of Sound in Control Center", isOn: Binding(
+                get: { state.opensFromSoundArrow },
+                set: { state.setOpensFromSoundArrow($0) }
+            ))
+            if state.soundArrowNeedsPermission {
+                LabeledContent("Allow TuneBar under Accessibility") {
+                    Button("Open System Settings…") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility") {
+                            openURL(url)
+                        }
+                    }
+                }
+            }
+        } header: {
+            Text("Experimental")
+        } footer: {
+            Text("TuneBar checks where you click to recognize the arrow. A macOS update can stop this from working.")
+                .foregroundStyle(.secondary)
+        }
     }
 
     private var iconNote: LocalizedStringKey {
