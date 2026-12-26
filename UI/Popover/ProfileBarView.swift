@@ -2,8 +2,6 @@ import SwiftUI
 
 /// One-click profiles at the top of the popover, and a button that saves the current setup.
 struct ProfileBarView: View {
-    static let height: CGFloat = 28
-
     @Environment(AppState.self) private var state
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.goBackToControlCenter) private var goBack
@@ -31,7 +29,7 @@ struct ProfileBarView: View {
                     .help("Save Current Setup as Profile")
             }
         }
-        .frame(height: Self.height)
+        .frame(height: 28)
         .contentShape(Rectangle())
         // Buttons take their own clicks first.
         .onTapGesture { goBack?() }

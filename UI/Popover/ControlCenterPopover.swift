@@ -15,18 +15,17 @@ struct ControlCenterPopover: View {
                 PopoverFooter()
             }
             .padding(Metrics.outerPadding)
-            .background(alignment: .top) { backArea }
+            .background { backArea }
         }
         .frame(width: Metrics.popoverWidth)
         // The window stays alive while closed; nobody sees the sliders follow the volume keys then.
         .transaction { if !state.isPopoverVisible { $0.disablesAnimations = true } }
     }
 
-    /// The empty parts around the profiles, where the title of the system's own panels is.
+    /// The empty parts around and between the cards. The system's own panels go back with a click on their title.
     @ViewBuilder private var backArea: some View {
         if let goBack {
             Color.clear
-                .frame(height: Metrics.outerPadding + ProfileBarView.height + Metrics.cardSpacing)
                 .contentShape(Rectangle())
                 .onTapGesture(perform: goBack)
         }
