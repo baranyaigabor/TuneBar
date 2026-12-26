@@ -475,6 +475,12 @@ final class AppState {
         stores.settings.value.showsMenuBarIcon = shows
     }
 
+    /// Experimental: the arrow of the Sound module in Control Center opens the menu.
+    var opensFromSoundArrow: Bool { stores.settings.value.opensFromSoundArrow }
+    func setOpensFromSoundArrow(_ opens: Bool) { stores.settings.value.opensFromSoundArrow = opens }
+    /// True while the option waits for the Accessibility permission. Set by `SoundArrowInput`.
+    var soundArrowNeedsPermission = false
+
     /// The real status, which the user can also change in System Settings.
     private(set) var launchesAtLogin = false
     /// Why the last change failed, or `nil`.
